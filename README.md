@@ -249,6 +249,20 @@ Notes:
 - Verified: `git ls-remote`, `git clone --depth 1` (14 files, BOM checked), `git push` and `curl https://github.com` (200 / 1.9 s) all worked through 17890 while **direct connections timed out**.
 - ⚠️ Do **not** set user-level global proxy environment variables for this: when the watchdog is stopped they would break every networked app (including DSH's own model calls). This setup only touches git's GitHub hosts plus the window you open by hand.
 
+**一键提交推送 / One-click commit + push**
+
+**中文**：改完代码或文档，双击 **`提交推送.cmd`** 即可（或带说明：`提交推送.cmd "fix: 说明"`）。它会依次：
+
+1. 检查 17890 是否在监听（没开会警告）；
+2. 把 `D:\exper\_session_20261127_watchdog\*.md` 同步到 `docs\session-20261127-watchdog\`（目录不存在就跳过）；
+3. `git add -A`；没有改动就跳过提交；
+4. 用给定说明提交（不传则用 `update: 日期 时间`）；
+5. `git push`，失败时自动**强制走中转**再试一次，仍失败会打印排查提示。
+
+给 agent 用的非交互模式：`cmd /c 提交推送.cmd "msg" -q`（`-q` 表示不暂停，退出码 0/1）。
+
+**English**: after changing code or docs, just double-click **`提交推送.cmd`** (or `提交推送.cmd "message"`). It: checks that 17890 is listening → syncs the session docs snapshot into `docs\session-20261127-watchdog\` (skipped when absent) → `git add -A` → commits (auto message `update: <date> <time>` when omitted) → `git push`, retrying once with the relay forced. Non-interactive for agents: `cmd /c 提交推送.cmd "msg" -q` (no pause; exit code 0/1).
+
 ---
 
 ## 6. 选边策略 / Selection policy
@@ -379,6 +393,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `停止看门狗.cmd` | 停止入口，写 `state\STOP` 并等待清零 / stop entry point |
 | `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
 | `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
+| `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
 | `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2300 行）/ main program |
 | `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
 | `config.json` | 全部可调参数 / all tunables |
@@ -588,6 +603,9 @@ Get-Content 'D:\all\1-vpn\停止看门狗.cmd' -Encoding Byte | Where-Object { $
 # 4) 跑一次短测试 + 完整退出清理验证 / short run + full exit-cleanup verification
 powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
 ```
+
+改完之后的提交 / committing the result：`cmd /c 提交推送.cmd "msg" -q` —— 自动同步会话文档快照 → `git add -A` → 提交 → 推送（失败会强制走 17890 重试一次），`-q` 表示不暂停、用退出码 0/1 汇报。
+One command that syncs the session-docs snapshot, commits and pushes; `-q` runs non-interactively and reports via exit code.
 
 **结构速查 / Structure**（`watchdog.ps1`）：
 - 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。

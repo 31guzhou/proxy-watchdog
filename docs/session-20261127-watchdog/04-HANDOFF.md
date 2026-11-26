@@ -47,6 +47,8 @@ Start-Process 'D:\all\1-vpn\恢复网络.cmd'
 | Sakura 配置 | `%APPDATA%\SakuraCat\SakuraCat\config.json`（**加密**）；前端运行时写 `config.json.tmp`（明文） |
 | 看门狗入口 | HTTP `127.0.0.1:17890`、SOCKS5 `127.0.0.1:17891` |
 | 系统代理 | 由看门狗接管为 `127.0.0.1:17890`，退出时还原/关闭 |
+| GitHub 私仓 | `https://github.com/31guzhou/proxy-watchdog`（私有，`main`，4 个提交；`gh` 账号 `31guzhou`） |
+| GitHub 访问 | `github.com:443` 直连被**间歇阻断**；git 已全局 scoped 到 `http://127.0.0.1:17890`（看门狗中转，需看门狗在跑）；gh 需 `$env:HTTPS_PROXY` 或 `带代理运行.cmd` |
 
 ---
 

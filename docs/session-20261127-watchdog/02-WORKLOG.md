@@ -146,3 +146,18 @@
   文件、无 `state/` `logs/` 泄漏；仓库主题 topics 已加
 - 环境现象：`github.com:443` 直接连与经两个代理都**间歇性超时**（`api.github.com` 正常 200）；
   推送在 04:24 恰好命中可达窗口成功。后续 `git push` 若卡住属网络问题，重试即可
+
+**04:40 让 GitHub 流量默认走看门狗**（用户要求："后续所有上传 GitHub 都通过代理和看门狗"）：
+- 连通性诊断：直连 `github.com:443` 超时；经 7897 / 12450 超时；经 **17890 / 17891 / 7897 可通**；
+  `api.github.com` 直连 200 —— 属于只针对 `github.com` 的间歇性阻断
+- **git 全局配置**（`~/.gitconfig`）：`http.https://<host>/.proxy = http://127.0.0.1:17890`，
+  覆盖 github.com、api.github.com、codeload.github.com、raw.githubusercontent.com、
+  objects.githubusercontent.com、gist.github.com、gist.githubusercontent.com
+  → `git clone/pull/push` 无需任何参数；绕过方式 `git -c http.https://github.com/.proxy= <cmd>`
+- **新增 `带代理运行.cmd`**（纯 ASCII）：先检查 17890 是否在监听，再导出
+  `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=http://127.0.0.1:17890` 与 `NO_PROXY`，无参数进交互窗口，
+  带参数则一次性执行（例：`带代理运行.cmd gh repo view ...`）
+- 实测：`git ls-remote`、`git clone --depth 1`（14 文件、`.ps1` BOM=True 97317 字节）、`git push`、
+  `curl https://github.com`（200 / 1.9 s）全部经 17890 成功，同期直连仍失败
+- **刻意不做**用户级全局环境变量（`setx HTTPS_PROXY`）：看门狗未运行时会把所有联网程序
+  （含 DSH 自身的模型请求）一起拖垮；只影响 git 的 GitHub 域名 + 手动打开的代理窗口

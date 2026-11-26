@@ -211,6 +211,44 @@ curl.exe -sS --noproxy '*' --socks5-hostname 127.0.0.1:17891 -m 15 -o NUL -w "%{
 8 并发压测参考：SOCKS5 聚合约 **1.7 MB/s**，HTTP 约 **0.6 MB/s**（受上游节点波动影响，中转本身不是瓶颈）。
 8-parallel test reference: SOCKS5 aggregates about **1.7 MB/s**, HTTP about **0.6 MB/s** — upstream variance dominates; the relay itself is not the bottleneck.
 
+### 让别的程序也走看门狗 / Routing other tools through the watchdog
+
+**中文**
+
+中转口是**标准 HTTP 代理**，支持 `CONNECT`（HTTPS 隧道），所以 git / gh / npm / pip / curl 都能直接用。本机已经这样配置好：
+
+| 工具 / Tool | 现状 / Status |
+|---|---|
+| **git** | 已**全局配置**（`%USERPROFILE%\.gitconfig`）：`github.com`、`api.github.com`、`codeload.github.com`、`raw.githubusercontent.com`、`objects.githubusercontent.com`、`gist.github.com`、`gist.githubusercontent.com` 七个域名自动走 `http://127.0.0.1:17890` → `git clone / pull / push` **不需要加任何参数** |
+| **gh / npm / pip / curl 等** | 双击 **`带代理运行.cmd`**：它会检查 17890 是否在监听，然后开一个已设好 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` 的窗口；也可以直接带命令：`带代理运行.cmd gh repo view 31guzhou/proxy-watchdog` |
+| **临时单条命令** | PowerShell：`$env:HTTPS_PROXY='http://127.0.0.1:17890'`（只对当前会话有效） |
+
+要点：
+
+- **前提是看门狗在跑**。没跑时 git 会**立刻**报 `Failed to connect to 127.0.0.1:17890`（快速失败，不会卡住），启动看门狗即可。
+- 想临时**绕过**代理直连：`git -c http.https://github.com/.proxy= <命令>`（等号后留空）。
+- 也可以走 SOCKS5：`socks5h://127.0.0.1:17891`。
+- 实测：`git ls-remote`、`git clone --depth 1`（14 个文件，含 `.ps1` BOM 校验）、`git push`、`curl https://github.com`（200 / 1.9 s）经 17890 全部成功，而当时**直连全部超时**。
+- ⚠️ **不要**为此设置"用户级全局环境变量"：看门狗没开时会把所有联网程序（包括 DSH 自己的模型请求）一起拖垮。本方案只影响 git 的 GitHub 域名，以及你手动打开的代理窗口。
+
+**English**
+
+The relay is a **standard HTTP proxy** that supports `CONNECT` (HTTPS tunnelling), so git / gh / npm / pip / curl all work through it. This machine is already set up:
+
+| Tool | Status |
+|---|---|
+| **git** | **Global config** (`%USERPROFILE%\.gitconfig`) scopes the proxy to seven GitHub hosts (`github.com`, `api.github.com`, `codeload.github.com`, `raw.githubusercontent.com`, `objects.githubusercontent.com`, `gist.github.com`, `gist.githubusercontent.com`) → `http://127.0.0.1:17890`, so `git clone / pull / push` need **no extra flags** |
+| **gh / npm / pip / curl …** | Double-click **`带代理运行.cmd`**: it checks that 17890 is listening, then opens a window with `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` set. One-shot form: `带代理运行.cmd gh repo view 31guzhou/proxy-watchdog` |
+| **Single ad-hoc command** | PowerShell: `$env:HTTPS_PROXY='http://127.0.0.1:17890'` (this session only) |
+
+Notes:
+
+- **The watchdog must be running.** Otherwise git fails *immediately* with `Failed to connect to 127.0.0.1:17890` — start the watchdog; it never hangs.
+- To bypass the proxy for one command: `git -c http.https://github.com/.proxy= <cmd>` (empty value).
+- SOCKS5 works too: `socks5h://127.0.0.1:17891`.
+- Verified: `git ls-remote`, `git clone --depth 1` (14 files, BOM checked), `git push` and `curl https://github.com` (200 / 1.9 s) all worked through 17890 while **direct connections timed out**.
+- ⚠️ Do **not** set user-level global proxy environment variables for this: when the watchdog is stopped they would break every networked app (including DSH's own model calls). This setup only touches git's GitHub hosts plus the window you open by hand.
+
 ---
 
 ## 6. 选边策略 / Selection policy
@@ -340,6 +378,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `启动看门狗.cmd` | 启动入口 / start entry point（纯 ASCII / ASCII-only） |
 | `停止看门狗.cmd` | 停止入口，写 `state\STOP` 并等待清零 / stop entry point |
 | `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
+| `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
 | `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2300 行）/ main program |
 | `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
 | `config.json` | 全部可调参数 / all tunables |
@@ -566,6 +605,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
 8. mihomo 要 `-d <配置目录>` 才能找到 geo 文件。 / mihomo needs `-d` for geo files.
 9. `icacls` 收紧用 `(M)`，用 `(R,W)` 会让原子替换失败。 / Use `(M)`.
 10. 复杂命令先写成临时 `.ps1` 再执行，避免引号地狱。 / Write complex commands to a temp `.ps1` first.
+11. **本机直连 GitHub 常被阻断**：git 已全局配置为对 GitHub 七个域名走 `http://127.0.0.1:17890`（看门狗中转），`git push/clone` 无需额外参数，但**看门狗必须在跑**；`gh` 需要先 `$env:HTTPS_PROXY='http://127.0.0.1:17890'` 或用 `带代理运行.cmd`。详见第 5.1 节。 / Direct GitHub access is often blocked here: git is globally scoped to the watchdog relay (requires it running); `gh` needs `$env:HTTPS_PROXY` or the launcher. See 5.1.
 
 ### 13.5 相关文档 / Related documents
 

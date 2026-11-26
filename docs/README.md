@@ -4,6 +4,9 @@
 
 This directory holds **documentation snapshots published together with the project**.
 
+> 仓库 / Repository: `https://github.com/31guzhou/proxy-watchdog`（**私有 / private**）
+
+
 ## 1. 使用手册 / User manual
 
 - **`../README.md`** — 中英双语使用手册（15 章）：快速上手、启停、两个入口、选边策略、

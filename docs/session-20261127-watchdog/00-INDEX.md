@@ -42,10 +42,10 @@
 | 项 | 值 |
 |---|---|
 | 仓库根 | `D:\all\1-vpn`（`main` 分支，git 2.56.1） |
-| 提交 | `f59090f` 程序 + 双语手册 · `63401b8` 会话文档快照 |
+| 提交 | `f59090f` 程序 + 双语手册 · `63401b8` 会话文档快照 · `cbce132` 补文档索引 · `04:24` 推送至 GitHub |
 | 文档快照 | `D:\all\1-vpn\docs\session-20261127-watchdog\`（本目录的工作副本复制品） |
 | 不入库 | `logs/`、`state/`（后者含节点明文凭据），见 `.gitignore` |
-| remote | **未配置**（本机无 GitHub 凭据）；拿到 URL 后 `git remote add origin <url>` + `git push -u origin main` |
+| remote | `origin` → **https://github.com/31guzhou/proxy-watchdog**（**私有**，`main`，`gh` 账号 31guzhou） |
 
 > 改完本目录的文档后，要`Copy-Item` 到 `D:\all\1-vpn\docs\session-20261127-watchdog\` 并提交，快照才不会落后。
 

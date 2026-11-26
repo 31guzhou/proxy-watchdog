@@ -137,3 +137,12 @@
 - 提交：`f59090f` 程序 + 双语手册（8 文件）· `63401b8` 会话文档快照（6 文件）
 - **尚未配置 remote / 未推送**：本机无 GitHub 凭据（无 Credential Manager 记录、无 SSH key、无 gh CLI），
   等用户提供仓库 URL 后再 `git remote add origin <url>` + `push -u origin main`
+
+**04:24 上传到 GitHub 私仓**（用户确认"私仓、不公开、完整上传含文档"；此时 gh CLI 已安装并登录）：
+- `gh` 2.106.0，账号 `31guzhou`，scopes 含 `repo`；`gh auth setup-git` 配好凭据助手
+- `gh repo create proxy-watchdog --private --source D:\all\1-vpn --remote origin --push`
+  → **https://github.com/31guzhou/proxy-watchdog**（`visibility: PRIVATE`，默认分支 `main`）
+- 校验：本地 `HEAD` 与远端 `commits/main` **sha 完全一致**（`cbce132…`）；GitHub API 列出的远端文件树 14 个
+  文件、无 `state/` `logs/` 泄漏；仓库主题 topics 已加
+- 环境现象：`github.com:443` 直接连与经两个代理都**间歇性超时**（`api.github.com` 正常 200）；
+  推送在 04:24 恰好命中可达窗口成功。后续 `git push` 若卡住属网络问题，重试即可

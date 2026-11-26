@@ -1,0 +1,638 @@
+﻿# Proxy Watchdog v3 · 代理看门狗 v3
+
+> **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
+>
+> **English**: A watchdog that automatically picks the fastest proxy. It manages both the **Clash Verge** and **SakuraCat** cores, keeps measuring speed, routes traffic through whichever is faster, and rotates nodes when the active side slows down. One terminal window, no tray icon, no pop-ups, **never auto-starts**.
+
+| 项目 / Item | 值 / Value |
+|---|---|
+| 版本 / Version | v3（2026-11-27 定稿 / finalized） |
+| 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
+| 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
+| 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
+| 程序目录 / Program dir | `D:\all\1-vpn`（所有文件都在这里 / everything lives here） |
+| 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a Windows service**） |
+
+**目录 / Contents**
+
+1. [30 秒上手 / 30-second start](#1-30-秒上手--30-second-start)
+2. [它到底做什么 / What it actually does](#2-它到底做什么--what-it-actually-does)
+3. [启动 / Start](#3-启动--start)
+4. [停止 / Stop](#4-停止--stop)
+5. [两个入口 / The two entry points](#5-两个入口--the-two-entry-points)
+6. [选边策略 / Selection policy](#6-选边策略--selection-policy)
+7. [运行模式 core / gui](#7-运行模式-core--gui)
+8. [配置参考 / config.json reference](#8-配置参考--configjson-reference)
+9. [文件与目录 / Files and state](#9-文件与目录--files-and-state)
+10. [状态行怎么读 / Reading the status line](#10-状态行怎么读--reading-the-status-line)
+11. [资源与流量开销 / Cost](#11-资源与流量开销--cost)
+12. [故障排查 / Troubleshooting](#12-故障排查--troubleshooting)
+13. [给 AI agent 的操作手册 / Manual for AI agents](#13-给-ai-agent-的操作手册--manual-for-ai-agents)
+14. [安全与隐私 / Security and privacy](#14-安全与隐私--security-and-privacy)
+15. [已知限制 / Known limitations](#15-已知限制--known-limitations)
+
+---
+
+## 1. 30 秒上手 / 30-second start
+
+**中文**
+
+| 我要做什么 | 双击 / 命令 |
+|---|---|
+| 开始用 | **`启动看门狗.cmd`** |
+| 停止（推荐） | **`停止看门狗.cmd`** |
+| 被强杀 / 关机后没网 | **`恢复网络.cmd`** |
+
+就这三个。启动后等 **20~40 秒**，窗口出现 `就绪。按 Q / Ctrl+C / 关闭窗口 = 全部退出` 即可正常上网。**没有开机自启**，重启电脑后需要你手动双击一次。
+
+**English**
+
+| I want to | Double-click / command |
+|---|---|
+| Start using it | **`启动看门狗.cmd`** |
+| Stop (recommended) | **`停止看门狗.cmd`** |
+| Fix "no internet" after a forced kill / shutdown | **`恢复网络.cmd`** |
+
+That's all three. Wait **20–40 s** after starting until the window prints `就绪。按 Q / Ctrl+C / 关闭窗口 = 全部退出`; then normal browsing works. There is **no auto-start**: after a reboot you must launch it manually.
+
+---
+
+## 2. 它到底做什么 / What it actually does
+
+**中文**
+
+```
+                          ┌──────────────────────────┐
+  系统代理 / 浏览器 ──────► │ HTTP 127.0.0.1:17890     │──┐
+  你的程序            ──────► │ SOCKS5 127.0.0.1:17891   │──┤  看门狗自选中转
+                          └──────────────────────────┘  │  (fastest wins)
+                                                        │
+                        ┌───────────────────────────────┴───────────────┐
+                        │                                               │
+              ┌─────────▼──────────┐                        ┌───────────▼─────────┐
+              │ Clash 内核          │                        │ Sakura 内核          │
+              │ verge-mihomo.exe    │                        │ core.exe (sing-box) │
+              │ 混合口 7897         │                        │ 混合口 12450        │
+              │ 控制口 9097 (随机密钥)│                        │ API 12440 (无认证)  │
+              └────────────────────┘                        └─────────────────────┘
+                 奶云 MilkCloud（包月，默认可选）              不限时（备用）
+```
+
+1. 启动两个代理**内核**（不启动它们的图形界面），
+2. 每 10 秒给两侧做延迟探测，每 120 秒做一次吞吐测速（各下 200 KB），
+3. 谁快（且尊重"优先奶云"的规则）就把 17890 / 17891 的中转指向谁，
+4. 当前侧连续 3 次变慢 → 调它的 API 批量测节点延迟，切到最快的那个，
+5. 代理进程崩了自动拉起；系统代理被别的软件改掉，每轮自动纠正，
+6. 你按 Q / Ctrl+C / 关窗口 → 停中转、优雅关内核、还原系统代理，**不留任何残留**。
+
+**English**
+
+1. It launches the two proxy **cores** (without their GUI front-ends).
+2. Every 10 s it probes latency on both sides; every 120 s it measures throughput (200 KB per side).
+3. Whichever side is faster (respecting the "prefer MilkCloud" rule) becomes the backend of the 17890 / 17891 relays.
+4. If the active side is slow 3 cycles in a row, it calls that side's control API to latency-test all nodes and switches to the best one.
+5. If a proxy process dies it is restarted automatically; if another program rewrites the system proxy, it is corrected every cycle.
+6. When you press Q / Ctrl+C / close the window, it stops the relay, gracefully shuts down the cores and restores the system proxy — **no leftovers**.
+
+---
+
+## 3. 启动 / Start
+
+**中文**
+
+双击 **`启动看门狗.cmd`**。这是唯一入口，它会自动拉起两个内核。
+
+正常启动约 20~40 秒，日志/窗口里依次出现：
+
+```
+[..] Clash 内核配置已生成(... TUN已关闭)
+[..] 正在启动 Clash Verge 内核（无界面）...
+[..] Clash Verge 就绪 (代理口 7897)
+[..] 正在启动 SakuraCat 内核（无界面）...
+[..] SakuraCat 就绪 (代理口 12450)
+[..] 中转 127.0.0.1:17890 已启动并自检通过 (xxx ms) -> clash
+[..] SOCKS5 中转 127.0.0.1:17891 已启动 -> clash
+[..] 系统代理已接管 -> 127.0.0.1:17890 (已写所有权标记)
+[START] 就绪。按 Q / Ctrl+C / 关闭窗口 = 全部退出；关机/注销会自动还原网络
+```
+
+**只起内核，不起前端界面**：`clash-verge.exe` / `com.sakuracat.app.exe` 不会启动，所以不会闪窗、不会有托盘图标，只留看门狗这一个终端窗口。
+
+窗口标题：
+
+```
+Proxy Watchdog | 中转 127.0.0.1:17890 | 按Q退出
+```
+
+首次启动的两个额外行为：
+
+- Clash：从 Clash Verge 的**当前订阅 profile** 生成内核配置 `state\clash_core.yaml`，直接跑 `verge-mihomo.exe`；**强制关闭 TUN**（内核模式无管理员权限，系统代理由看门狗接管）。
+- SakuraCat：配置是**加密**的，首次（或缓存超过 **2 天**）需要短暂启动一次前端来解密配置，抓到后立刻关掉前端；之后都走缓存 `state\sakura_core_cfg.json`，完全不起前端。这一次会有约 **5~10 秒**的前端窗口（已尽量第一时间隐藏），只发生一次。
+
+**English**
+
+Double-click **`启动看门狗.cmd`**. It is the only entry point and it launches both cores.
+
+A normal start takes 20–40 s and prints the lines shown above. It starts **cores only, never the GUI front-ends**, so there are no flashing windows and no tray icons — just this one terminal window.
+
+Two first-run behaviours:
+
+- Clash: a core config (`state\clash_core.yaml`) is generated from Clash Verge's **current subscription profile** and `verge-mihomo.exe` is launched directly; **TUN is forced off** (no admin rights in core mode, the system proxy is owned by the watchdog).
+- SakuraCat: its config is **encrypted**, so on the first run (or when the cache is older than **2 days**) the front-end is started briefly to decrypt it and is closed immediately afterwards. All later runs use the cache `state\sakura_core_cfg.json` with no front-end at all. That single capture shows a front-end window for about **5–10 s** (hidden as fast as possible) and happens only once.
+
+> **不要在看门狗运行期间手动打开这两个界面**：它们会各自再起一个内核抢端口。要用界面就先 `停止看门狗.cmd`。
+> **Do not open either GUI while the watchdog is running** — each would spawn a second core and fight over the ports. Stop the watchdog first.
+
+---
+
+## 4. 停止 / Stop
+
+**中文** —— 按可靠性排序：
+
+| 方式 | 说明 |
+|---|---|
+| **双击 `停止看门狗.cmd`** | 最可靠，从任何地方都能停（写 `state\STOP` 标志，并等待进程/端口清零，最多约 45 秒） |
+| 窗口里按 **Q** | 方便，但运行期间会吞掉你按的其他键（副作用） |
+| **Ctrl+C** | 标准中断 |
+| 直接关窗口 | 也安全：会按备份还原系统代理（带 300 ms 端口探测） |
+
+正常停止会依次做：
+
+1. 停掉 17890 / 17891 中转；
+2. **优雅关闭**两个内核（`taskkill` 不带 `/F`，2.5 秒内没退才强杀）；
+3. **探测式**还原系统代理 —— 原端口还活着就还原，死了就关闭（避免指向死端口）；
+4. 按字段还原 `verge.yaml`、还原 Clash 控制口密钥；
+5. 删除 `state\` 下的运行时文件（`pids.txt`、`sysproxy.backup`、`proxy.owned`、`STOP`）。
+
+日志最后两行应类似：
+
+```
+[STOP] 退出清理完成: 中转已停; 优雅关闭=2 强停=0; 系统代理已还原为原设置
+[STOP] ================ 看门狗已退出 ================
+```
+
+**关机 / 注销**是另一条路径：只做**毫秒级关闭系统代理**（保证重启后有网），不做完整清理。
+**English**
+
+Stop methods, ordered by reliability:
+
+| Method | Notes |
+|---|---|
+| **Double-click `停止看门狗.cmd`** | Most reliable, works from anywhere (writes the `state\STOP` flag, then waits up to ~45 s for processes and ports to clear) |
+| Press **Q** in the window | Convenient, but it swallows other key presses while running |
+| **Ctrl+C** | Standard interrupt |
+| Just close the window | Also safe: the system proxy is restored from the backup (with a 300 ms port probe) |
+
+A normal stop performs, in order: stop the relays → gracefully shut down both cores (`taskkill` without `/F`, force-kill only after 2.5 s) → **probe-based** system-proxy restore (restore if the original port is alive, otherwise disable it) → restore `verge.yaml` and the Clash controller secret field by field → delete the runtime files in `state\`.
+
+**Shutdown / logoff** takes a different path: it only disables the system proxy in milliseconds (so the machine has internet after reboot) and skips the full cleanup.
+
+---
+
+## 5. 两个入口 / The two entry points
+
+| 协议 / Protocol | 地址 / Address | 用途 / Use |
+|---|---|---|
+| HTTP 代理 / HTTP proxy | `127.0.0.1:17890` | 浏览器、系统代理、aria2 等 / browsers, system proxy, aria2, … |
+| SOCKS5 代理 / SOCKS5 proxy | `127.0.0.1:17891` | 需要 SOCKS5 的程序 / apps that need SOCKS5 (games, some tools) |
+
+**中文**：两者永远只填**固定地址**，内部自动接到当前最快的代理；系统代理指向 17890，退出时还原。两个端口都只监听 `127.0.0.1`（回环），局域网内其他机器无法使用，也不会被防火墙弹窗打扰。
+
+**English**: Both are **fixed addresses**; the backend behind them switches automatically. The system proxy points at 17890 and is restored on exit. Both listeners bind to `127.0.0.1` only, so they are not reachable from the LAN and never trigger firewall prompts.
+
+```powershell
+# 测试 HTTP 中转 / test the HTTP relay
+curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code} %{speed_download}`n" https://proof.ovh.net/files/10Mb.dat
+
+# 测试 SOCKS5 中转 / test the SOCKS5 relay
+curl.exe -sS --noproxy '*' --socks5-hostname 127.0.0.1:17891 -m 15 -o NUL -w "%{http_code} %{speed_download}`n" https://proof.ovh.net/files/10Mb.dat
+```
+
+8 并发压测参考：SOCKS5 聚合约 **1.7 MB/s**，HTTP 约 **0.6 MB/s**（受上游节点波动影响，中转本身不是瓶颈）。
+8-parallel test reference: SOCKS5 aggregates about **1.7 MB/s**, HTTP about **0.6 MB/s** — upstream variance dominates; the relay itself is not the bottleneck.
+
+---
+
+## 6. 选边策略 / Selection policy
+
+**中文**
+
+奶云是**包月**的、SakuraCat 是**不限时**的，所以策略是：**默认用奶云，奶云不行了才用 SakuraCat**，但速度和可用性仍然是第一优先。
+
+规则（配置在 `config.json` 的 `prefer` 段）：
+
+- **启动时**：只要奶云可用，且 SakuraCat 没有比它快 `1.5 × 1.25 ≈ 1.9` 倍以上，就走奶云；
+- **在奶云上**：只有 SakuraCat 明显更快（同样 1.9 倍门槛）才切走，防止被一次测速抖动带跑；
+- **在 SakuraCat 上**：奶云一旦恢复可用、且速度达到 SakuraCat 的 **80%** 以上，就自动切回奶云；
+- **奶云连续不可用（连续 2 次）** → 立即切到 SakuraCat；两侧都不可用才算真断。
+
+状态行会标出当前选择：`用 Clash Verge ★首选` / `用 SakuraCat`，末尾还有 `首选 奶云/Clash`。
+想改成"优先 SakuraCat"，把 `prefer.side` 改成 `"sakura"`，下一轮热加载生效。
+
+**节点切换**（同一侧内部）：
+- 当前侧连续 **3 次**不达标 → 调该侧控制 API，用 **16 线程**批量测所有节点延迟，切到最快的；
+- 失败节点进 **5 分钟黑名单**；切换有 **30 秒防抖**；
+- 主节点组每 **5 分钟**重新解析一次（防止你运行期间把 Clash 改成 rule/global 模式后切错组）；
+- 判断"慢"用**自适应基线**：取近 10 次吞吐的中位数，跌破其 30%（且不低于 `min_kbs=20`）才算慢，不会因一次抖动就切。
+
+**English**
+
+MilkCloud (奶云) is a **monthly-quota** subscription while SakuraCat is **unlimited**, so the policy is: **prefer MilkCloud, fall back to SakuraCat** — but speed and availability still come first.
+
+Rules (`prefer` block in `config.json`):
+
+- **At startup**: use MilkCloud as long as it is reachable and SakuraCat is not more than `1.5 × 1.25 ≈ 1.9×` faster;
+- **While on MilkCloud**: switch away only if SakuraCat is clearly faster (same 1.9× threshold), so a single noisy measurement cannot derail it;
+- **While on SakuraCat**: switch back to MilkCloud as soon as MilkCloud is reachable and reaches **80 %** of SakuraCat's throughput;
+- **MilkCloud unreachable for 2 cycles in a row** → switch to SakuraCat immediately; only both sides failing counts as "down".
+
+The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`) and ends with `首选 奶云/Clash`. To prefer SakuraCat instead, set `prefer.side` to `"sakura"` — picked up by hot reload on the next cycle.
+
+**Node rotation** (within a side): 3 consecutive slow cycles → latency-test all nodes through the control API with **16 workers** → switch to the fastest. Failed nodes are blacklisted for **5 minutes**; switching has a **30 s debounce**. The main proxy group is re-resolved every **5 minutes** (so switching Clash to rule/global mode at runtime does not point it at the wrong group). "Slow" uses an **adaptive baseline**: median of the last 10 throughput samples, failing only below 30 % of that (floor `min_kbs=20`), so a single jitter does not trigger a switch.
+
+---
+
+## 7. 运行模式 core / gui
+
+| 模式 / Mode | 行为 / Behaviour |
+|---|---|
+| **`core`（默认 / default）** | 只启动内核 `verge-mihomo.exe` / `core.exe`，**没有**图形界面、没有托盘、没有额外窗口。系统代理由看门狗接管。/ Starts only the cores; no GUI, no tray, no extra windows. The watchdog owns the system proxy. |
+| `gui` | 启动完整前端（`clash-verge.exe` / `com.sakuracat.app.exe`）并尝试隐藏其窗口；会备份/还原 `verge.yaml` 与控制口密钥。需要看界面或改配置时用。/ Launches the full front-ends and tries to hide their windows; backs up/restores `verge.yaml` and the controller secret. Use it when you want the GUIs. |
+
+**中文**：想回旧的"前端模式"，把 `config.json` 的 `launch_mode` 改成 `gui`（**需要重启看门狗**，不属于热加载项）。
+**English**: To go back to the old front-end behaviour, set `launch_mode` to `gui` in `config.json` (requires a **restart**; not hot-reloaded).
+
+---
+
+## 8. 配置参考 / config.json reference
+
+文件 / File: `D:\all\1-vpn\config.json` · **热加载 / hot-reloaded**: 标 ✅ 的改完下一轮生效，其余需要重启 / entries marked ✅ apply on the next cycle, the rest need a restart.
+
+### 顶层 / Top level
+
+| 键 / Key | 默认 / Default | 含义 / Meaning | 热加载 / Hot |
+|---|---|---|---|
+| `interval_seconds` | `10` | 主循环间隔（秒）/ main loop interval (s) | ✅ |
+| `relay_port` | `17890` | HTTP 中转口 / HTTP relay port | — |
+| `socks_port` | `17891` | SOCKS5 中转口 / SOCKS5 relay port | — |
+| `launch_mode` | `"core"` | `core` 只起内核 / `gui` 起前端 / cores only vs front-ends | — |
+| `prefer.side` | `"clash"` | 首选侧 / preferred side: `clash` 或 `sakura` | ✅ |
+| `prefer.stickiness` | `1.25` | 偏好侧粘性倍数 / stickiness multiplier | ✅ |
+| `prefer.return_ratio` | `0.8` | 首选侧恢复到多少比率即切回 / ratio at which the preferred side wins back | ✅ |
+
+### `speed` — 测速 / measurement
+
+| 键 / Key | 默认 / Default | 含义 / Meaning | 热加载 / Hot |
+|---|---|---|---|
+| `probe_url` | `http://www.gstatic.com/generate_204` | 延迟探测 URL / latency probe URL | ✅ |
+| `probe_timeout_ms` | `4000` | 探测超时 / probe timeout | ✅ |
+| `urls` | `proof.ovh.net/files/10Mb.dat`、`ash-speed.hetzner.com/100MB.bin` | 吞吐下载源列表，失败自动轮换 / download sources, rotated on failure | ✅ |
+| `max_bytes` | `200000` | 每侧每次下载字节数 / bytes per throughput sample | ✅ |
+| `timeout_ms` | `7000` | 吞吐测量超时 / throughput timeout | ✅ |
+| `min_kbs` | `20` | 绝对低速阈值（KB/s）/ absolute slow floor | ✅ |
+| `throughput_every_seconds` | `120` | 吞吐测量周期 / throughput period | ✅ |
+| `throughput_min_gap_seconds` | `60` | 两次吞吐测量的最小间隔 / minimum gap between samples | ✅ |
+
+> 吞吐速率按**尾部**计算（跳过前 25% 的样本，避开 TCP 慢启动），否则 200 KB 的样本会严重低报。
+> Throughput is computed from the **tail** of the transfer (first 25 % skipped, to avoid TCP slow start); otherwise a 200 KB sample under-reports badly.
+
+### `switch` — 切换阈值 / switching thresholds
+
+| 键 / Key | 默认 / Default | 含义 / Meaning | 热加载 / Hot |
+|---|---|---|---|
+| `fail_cycles_to_switch_relay` | `2` | 当前侧连续不可用几次切边 / unreachable cycles before side switch | ✅ |
+| `relay_margin` | `1.5` | "明显更快"基础倍数 / "clearly faster" margin | ✅ |
+| `relay_confirm_cycles` | `2` | 切边确认周期 / confirm cycles | ✅ |
+| `node_fail_cycles` | `3` | 连续几次慢才切节点 / slow cycles before node rotation | ✅ |
+| `node_cooldown_seconds` | `300` | 失败节点黑名单时长 / blacklist duration | ✅ |
+| `node_min_interval_seconds` | `30` | 切节点防抖 / rotation debounce | ✅ |
+| `delay_timeout_ms` | `2500` | 节点延迟测试超时 / node delay timeout | ✅ |
+| `delay_workers` | `16` | 并发测速线程 / concurrent workers | ✅ |
+| `delay_url` | `http://www.gstatic.com/generate_204` | 节点延迟测试 URL / node delay URL | ✅ |
+| `side_restart_cooldown_seconds` | `60` | 端口挂死时的重启冷却 / restart cooldown for hung ports | ✅ |
+| `max_side_restarts` | `3` | 单侧最大重启次数 / max restarts per side | ✅ |
+
+### `clash` / `sakura` — 环境路径 / environment
+
+| 键 / Key | 说明 / Meaning |
+|---|---|
+| `clash.app_exe` | Clash Verge 前端（仅 gui 模式 / gui mode only） |
+| `clash.core_exe` | `verge-mihomo.exe` 内核 / the mihomo core |
+| `clash.proxy_port` / `clash.api_port` | 混合代理口 7897 / 控制口 9097 |
+| `clash.api_base` | `http://127.0.0.1:9097` |
+| `clash.verge_yaml` / `clash.clash_yaml` | Clash Verge 配置目录下的两个文件 / files under the Clash Verge config dir |
+| `sakura.app_exe` | SakuraCat 前端（仅 gui 模式、仅抓配置 / gui mode and config capture only） |
+| `sakura.core_exe` | `core.exe`（sing-box）内核 / the sing-box core |
+| `sakura.proxy_port` / `sakura.api_port` | 混合口 12450 / API 12440（无认证 / no auth） |
+| `sakura.cache_days` | 明文配置缓存有效期，默认 2 天 / plaintext config cache TTL, 2 days |
+
+> ⚠️ 改路径/端口后必须重启看门狗。改完请用 `启动看门狗.cmd` 验证一次。
+> ⚠️ Changing paths or ports requires a restart. Verify with `启动看门狗.cmd` afterwards.
+
+---
+
+## 9. 文件与目录 / Files and state
+
+### 程序目录 / Program directory `D:\all\1-vpn`
+
+| 文件 / File | 作用 / Purpose |
+|---|---|
+| `启动看门狗.cmd` | 启动入口 / start entry point（纯 ASCII / ASCII-only） |
+| `停止看门狗.cmd` | 停止入口，写 `state\STOP` 并等待清零 / stop entry point |
+| `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
+| `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2300 行）/ main program |
+| `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
+| `config.json` | 全部可调参数 / all tunables |
+| `README.md` | 本手册 / this manual |
+| `logs\` | 运行日志 / logs |
+| `state\` | 运行时状态与内核配置缓存 / runtime state and config caches |
+
+### `logs\`
+
+| 文件 / File | 内容 / Content |
+|---|---|
+| `watchdog_YYYYMMDD.log` | 主日志，**UTF-8**；超 5 MB 轮转为 `.log.1`；保留 7 天 / main log (UTF-8), rotates at 5 MB, kept 7 days |
+| `core_clash.out.log` / `core_clash.err.log` | Clash 内核 stdout / stderr |
+| `core_sakura.out.log` / `core_sakura.err.log` | Sakura 内核 stdout / stderr |
+| `restore_YYYYMMDD.log` | `恢复网络.cmd` 的日志 / restore log |
+
+> Windows PowerShell 5.1 默认按 ANSI 读文件，直接 `Get-Content` 会乱码。**必须加 `-Encoding UTF8`**。
+> PowerShell 5.1 reads files as ANSI by default and shows mojibake. Always pass `-Encoding UTF8`.
+
+```powershell
+Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
+```
+
+### `state\`
+
+| 文件 / File | 生命周期 / Lifetime | 内容 / Content |
+|---|---|---|
+| `clash_core.yaml` | **保留 / kept** | 每次启动从订阅生成的内核配置（含随机密钥、TUN 关闭）/ generated core config (random secret, TUN off) |
+| `sakura_core_cfg.json` | **保留 / kept**（2 天过期 / 2-day TTL） | 抓到的 Sakura 明文配置；ACL 只允许当前用户改 / captured plaintext config; ACL restricted to the current user |
+| `pids.txt` | 运行时 / runtime | 已启动进程 PID |
+| `sysproxy.backup` | 运行时 / runtime | 系统代理原值 / original system-proxy values |
+| `proxy.owned` | 运行时 / runtime | **所有权标记**，异常退出靠它自愈 / ownership marker used for crash self-heal |
+| `clash.secret.bak` | 仅 `gui` 模式，正常退出删除 / `gui` mode only, removed on clean exit | 控制口密钥原值备份 / backup of the original controller secret |
+| `STOP` | 出现即退出 / triggers exit | `停止看门狗.cmd` 写的停止信号 / stop flag |
+
+**强制刷新 Sakura 配置缓存**：删掉 `state\sakura_core_cfg.json` 再启动（会短启一次前端抓取，约 5~10 秒窗口）。
+**Force a Sakura config refresh**: delete `state\sakura_core_cfg.json` then start (one short front-end capture, ~5–10 s).
+
+---
+
+## 10. 状态行怎么读 / Reading the status line
+
+```
+[03:28:34] 探测 Clash=173ms/Sakura=-- | 吞吐 Clash=424/Sakura=429KB/s | 用 Clash Verge ★首选:7897 | 中转:17890/17891 | 节点 [奶云 MilkCloud] 🇯🇵 日本 AnyTLS 04 | 连接 0 | 首选 奶云/Clash
+```
+
+> 实际是一整行，上面按版式换行显示 / it is a single line; wrapped here for readability only.
+
+| 字段 / Field | 含义 / Meaning |
+|---|---|
+| `探测 Clash=173ms/Sakura=--` | 延迟探测结果；`--` = 该侧不可达 / latency; `--` means unreachable |
+| `吞吐 Clash=424/Sakura=429KB/s` | 最近一次吞吐测量 / last throughput sample |
+| `用 Clash Verge ★首选:7897` | 当前后端的名字、是否首选侧、它的本地端口 / active backend, preferred marker, its port |
+| `中转:17890/17891` | 两个中转口 / the two relay ports |
+| `节点 [奶云 MilkCloud] 🇯🇵 日本 AnyTLS 04` | 当前节点组与节点名 / active group and node |
+| `连接 0` | 当前经过中转的活跃连接数 / live connections through the relay |
+| `首选 奶云/Clash` | 配置的首选侧 / configured preferred side |
+
+状态行每约 **10 秒**刷一次（实测平均 10.2 s，最大 19 s）。
+The status line refreshes about every **10 s** (measured average 10.2 s, max 19 s).
+
+---
+
+## 11. 资源与流量开销 / Cost
+
+**流量 / Traffic**
+
+| 项目 / Item | 频率 / Frequency | 每次流量 / Per run |
+|---|---|---|
+| 延迟探测 `generate_204` | 每 10 秒，两侧**顺序** / every 10 s, both sides **sequentially** | 约几 KB / a few KB |
+| 吞吐测量（下 200 KB）/ throughput (200 KB) | 每 120 秒，两侧顺序、交替先后 / every 120 s, sequential, alternating order | 约 400 KB / ~400 KB |
+
+合计峰值约 **275 MB/天**（旧版每 10 秒各下 200 KB，约 3.2 GB/天）。
+Total: about **275 MB/day** at peak (an earlier version downloaded 200 KB every 10 s per side ≈ 3.2 GB/day).
+
+**内存 / Memory**：约 **126 MB** 常驻、约 855 句柄、32 线程，长跑无增长（观察值 / observed）；主要来自运行时 `Add-Type` 编译的内联 C# 程序集。
+About **126 MB** RSS, ~855 handles, 32 threads, no growth over long runs; mostly the runtime-compiled inline C# assembly.
+
+---
+
+## 12. 故障排查 / Troubleshooting
+
+### 快速判断它到底在不在跑 / Is it running?
+
+```powershell
+# 最可靠: 17890 是否在监听 / most reliable: is 17890 listening?
+Get-NetTCPConnection -State Listen -LocalPort 17890
+# 或者看所有权标记 / or the ownership marker
+Test-Path 'D:\all\1-vpn\state\proxy.owned'
+```
+
+> ⚠️ **别看进程名判断**：命令行里带 `watchdog.ps1` 的进程会误报（比如你自己开的 shell）。
+> ⚠️ **Do not judge by process name**: any shell whose command line contains `watchdog.ps1` gives a false positive.
+
+### 症状 → 处理 / Symptom → action
+
+| 症状 / Symptom | 原因 / Cause | 处理 / Action |
+|---|---|---|
+| 重启电脑后"没网" | 看门狗被强杀/关机时系统代理残留指向 17890 / stale system proxy pointing at a dead 17890 | 双击 **`恢复网络.cmd`**；或直接启动看门狗（启动第一步会自愈）/ run `恢复网络.cmd`, or just start the watchdog (self-heals first) |
+| 看不到窗口 | 默认终端是 Windows Terminal，看门狗是它的一个标签页 / default terminal is Windows Terminal and the watchdog is one of its tabs | 找 WT 的标签页；或用 `停止看门狗.cmd` 停掉重来 / look for the WT tab |
+| 两侧都显示失败 | 测速源被墙/超时 / speed-test sources blocked or timing out | 看 `logs\`；在 `config.json` 的 `speed.urls` 加备用源 / check logs, add fallback downloads |
+| SOCKS5 程序连不上 | 看门狗没跑（17891 只在运行时监听）/ watchdog not running | 启动看门狗 / start it |
+| Clash 内核起不来 | 订阅 profile 缺失/损坏、端口被占 / bad profile, port taken | 看 `logs\core_clash.err.log`；确认 Clash Verge 里有一个**可用订阅**并已选中 / check the log and the active profile |
+| Sakura 内核起不来 | 缓存损坏或过期抓不到 / corrupt or stale cache | 看 `logs\core_sakura.err.log`；删 `state\sakura_core_cfg.json` 重试（会自动重抓一次）/ delete the cache and retry |
+| 启动瞬间退出 | 17890/17891 已被占用（第二次实例、或别的程序）/ ports already in use | 先 `停止看门狗.cmd`；用 `Get-NetTCPConnection -LocalPort 17890` 找占用者 / stop first, find the owner |
+| 日志出现"检测到另一个看门狗实例正在运行，本实例退出。"（exit 0） | 单实例互斥体 `Local\ProxyWatchdog_1_vpn`，已有实例在跑 / single-instance mutex, another instance is running | 正常现象；要重启就先 `停止看门狗.cmd` / expected; stop the old one first |
+| 系统代理老是被改回去 | 别的软件（Clash Verge GUI、VPN 客户端）在抢 / another app fights over it | 关掉那个软件的"系统代理"开关 / disable system-proxy in that app |
+| 运行中开了 Clash Verge 界面，端口乱了 | 前端又起了一个内核 / the front-end spawned another core | 停看门狗 → 关界面 → 再启动 / stop, close the GUI, start again |
+| 日志乱码 | 没加 `-Encoding UTF8` / read as ANSI | `Get-Content ... -Encoding UTF8` |
+| 关机后要等很久 | 不在看门狗职责内；看门狗本身只做毫秒级关代理 / not caused by the watchdog | 检查别的常驻程序 / look at other resident apps |
+
+`恢复网络.cmd` 只做一件事：**修系统代理**。它不启动看门狗、不动代理进程、不改内核配置缓存。
+It does exactly one thing: **fix the system proxy**. It never starts the watchdog, never touches proxy processes, never touches the config caches.
+
+```powershell
+# 当前系统代理状态 / current system-proxy state
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' |
+    Select-Object ProxyEnable, ProxyServer, AutoConfigURL, ProxyOverride
+```
+
+---
+
+## 13. 给 AI agent 的操作手册 / Manual for AI agents
+
+> 这一节是给自动化代理看的：硬性规则、验证清单、改代码流程。人类可以跳过。
+> This section is for automated agents: hard rules, verification checklists, the code-change protocol. Humans may skip it.
+
+### 13.1 硬性规则 / Hard rules — never do these
+
+| ❌ 禁止 / Never | 原因 / Why |
+|---|---|
+| 做开机自启（注册表 Run、启动文件夹、计划任务、服务）/ add any auto-start (Run key, Startup folder, scheduled task, service) | 用户明确禁止 / explicitly forbidden |
+| 在 `core` 模式下启动 GUI 前端 / launch the GUI front-ends in `core` mode | 用户要求不闪窗、只有终端 / no flashing windows, terminal only |
+| 在看门狗运行时手动打开两个代理界面 / open either proxy GUI while it runs | 会起第二个内核抢端口 / spawns a second core, port fight |
+| 运行期间触发 Sakura 配置抓取 / trigger a Sakura config capture at runtime | 会闪窗并阻塞主循环 / flashes a window and blocks the main loop |
+| 把项目文件搬出 `D:\all\1-vpn` / move project files out of this directory | 所有文件必须在本目录 / everything must stay here |
+| 在 `.cmd` 里写中文 / put Chinese text in any `.cmd` | cmd 按 GBK 解析会错位，命令被拆断、窗口秒退（踩过两次）/ GBK parsing breaks commands |
+| 保存不带 BOM 的 `.ps1` / save a `.ps1` without a UTF-8 BOM | PowerShell 5.1 会把中文读成乱码 / mojibake or parse errors |
+| 改完不验证退出清理 / skip exit-cleanup verification after changes | 最容易回归的点 / the most common regression |
+| 下载 `videos.zip` 数据集 / download the dataset | 用户自行处理 / user handles it themselves |
+
+### 13.2 生命周期 / Lifecycle contract
+
+**中文**
+
+- 用户**手动**启动 → 看门狗负责拉起两个内核；
+- 用户**停止**（`停止看门狗.cmd` / Q / Ctrl+C / 关窗口）→ 看门狗、两个内核、两个中转、系统代理**全部归零**；
+- 关机/注销 → 只做毫秒级关代理；
+- 退出后**绝不**自动拉起任何东西。
+
+**English**
+
+- The user starts it **manually**; the watchdog brings up both cores.
+- Any stop path (`.cmd` / Q / Ctrl+C / closing the window) must leave **zero** watchdog processes, zero cores, zero listeners and a restored system proxy.
+- Shutdown/logoff only disables the proxy quickly.
+- **Nothing is ever relaunched after exit.**
+
+### 13.3 标准验证流程 / Standard verification
+
+```powershell
+# 1) 启动 / start
+Start-Process 'D:\all\1-vpn\启动看门狗.cmd'
+# 等待 20~40 秒后 / after 20-40 s:
+Get-NetTCPConnection -State Listen -LocalPort 17890,17891
+Get-Process verge-mihomo,core
+
+# 2) 中转可用 / relay works
+curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code}`n" https://proof.ovh.net/files/10Mb.dat
+
+# 3) 停止 / stop
+Start-Process 'D:\all\1-vpn\停止看门狗.cmd'
+# 4) 退出后必须全部为空 / everything must be empty afterwards
+(Get-Process verge-mihomo,core -ErrorAction SilentlyContinue | Measure-Object).Count   # 0
+Get-NetTCPConnection -State Listen -LocalPort 17890,17891,7897,9097,12440,12450 -ErrorAction SilentlyContinue
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable  # 0
+Get-ChildItem 'D:\all\1-vpn\state' | Select-Object Name   # 只应剩 clash_core.yaml / sakura_core_cfg.json
+```
+
+测试用开关 / test switches（不会污染用户环境，自动退出 / auto-exits, does not disturb the user）:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\all\1-vpn\watchdog.ps1 -RunSeconds 60
+powershell -NoProfile -ExecutionPolicy Bypass -File D:\all\1-vpn\watchdog.ps1 -RunSeconds 90 -ForceThroughputTest
+```
+
+`-RunSeconds N` = 跑 N 秒后自行退出；`-ForceThroughputTest` = 启动后立刻做一次吞吐测量与节点校验。
+`-RunSeconds N` exits by itself after N seconds; `-ForceThroughputTest` runs a throughput test and node sanity check immediately after start.
+
+**退出码 / Exit codes**: `0` = 正常退出 / normal, `1` = 致命错误 / fatal error.
+
+### 13.4 改代码前后的协议 / Code-change protocol
+
+```powershell
+# 1) 每次用编辑器改完 .ps1，重新写 UTF-8 BOM / re-apply the BOM after every edit
+$p = 'D:\all\1-vpn\watchdog.ps1'
+$t = [System.IO.File]::ReadAllText($p)
+[System.IO.File]::WriteAllText($p, $t, (New-Object System.Text.UTF8Encoding($true)))
+
+# 2) 语法检查必须通过 / syntax check must pass
+[System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$err); $err
+
+# 3) .cmd 必须是纯 ASCII / .cmd must be pure ASCII
+Get-Content 'D:\all\1-vpn\停止看门狗.cmd' -Encoding Byte | Where-Object { $_ -gt 127 }
+
+# 4) 跑一次短测试 + 完整退出清理验证 / short run + full exit-cleanup verification
+powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
+```
+
+**结构速查 / Structure**（`watchdog.ps1`）：
+- 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。
+- 关键函数：`Ensure-Side` / `Start-Side` / `Start-Core`、`Measure-Probe` / `Measure-Throughput`、`Update-Relay`（选边）、`Try-NodeSwitch`（切节点）、`Build-ClashCoreConfig`、`Invoke-SakuraCapture` / `Get-SakuraCoreConfig`、`Update-Health`（崩溃重启）、`Assert-SysProxy`、`Write-OwnerMarker` / `Read-OwnerMarker`、`Reload-ConfigIfChanged`、`Rotate-Logs`。
+- 单实例互斥体 `Local\ProxyWatchdog_1_vpn`。
+
+**踩坑清单 / Pitfalls**（能省两小时 / saves you two hours）:
+1. `.cmd` 绝不能含中文；用纯 ASCII + `chcp 65001`。 / Never put Chinese in `.cmd`; ASCII + `chcp 65001`.
+2. `.ps1` 必须 UTF-8 **带 BOM**。 / `.ps1` must be UTF-8 **with BOM**.
+3. `.cmd` 里不要用 `timeout`（stdout 被重定向时报错），用 `ping -n 2 127.0.0.1 >nul`。 / Don't use `timeout` inside `.cmd`; use `ping`.
+4. C# 侧判断请求体用 `string.IsNullOrEmpty(body)`（PS 把 `$null` 变成 `""`）。 / Use `string.IsNullOrEmpty`.
+5. 判断"在不在跑"用 17890 监听或 `state\proxy.owned`，**不要**用进程名。 / Detect by port/marker, not process name.
+6. SakuraCat 配置加密，不能直接 `-c config.json`；必须抢前端写的 `config.json.tmp`（15 ms 轮询）。 / Sakura config is encrypted; capture `config.json.tmp`.
+7. Clash 的 `clash-verge.yaml` 里没有 proxies；节点在 `profiles\<uid>.yaml`，`uid` 取自 `profiles.yaml` 的 `current`。 / Proxies live in `profiles\<uid>.yaml`.
+8. mihomo 要 `-d <配置目录>` 才能找到 geo 文件。 / mihomo needs `-d` for geo files.
+9. `icacls` 收紧用 `(M)`，用 `(R,W)` 会让原子替换失败。 / Use `(M)`.
+10. 复杂命令先写成临时 `.ps1` 再执行，避免引号地狱。 / Write complex commands to a temp `.ps1` first.
+
+### 13.5 相关文档 / Related documents
+
+| 文档 / Document | 位置 / Location |
+|---|---|
+| 会话交接（给下一个 agent）/ session handoff | `D:\exper\_session_20261127_watchdog\04-HANDOFF.md` |
+| 当前状态快照 / status snapshot | `D:\exper\_session_20261127_watchdog\01-STATUS.md` |
+| 待办与改进计划 / TODO & roadmap | `D:\exper\_session_20261127_watchdog\03-TODO.md` |
+| 工作日志 / work log | `D:\exper\_session_20261127_watchdog\02-WORKLOG.md` |
+
+> 目录隔离约定：会话文档只放在 `D:\exper\_session_20261127_watchdog`，程序只放在 `D:\all\1-vpn`，两边互不污染。
+> Isolation rule: session docs live only in `D:\exper\_session_20261127_watchdog`; the program lives only in `D:\all\1-vpn`.
+
+---
+
+## 14. 安全与隐私 / Security and privacy
+
+**中文**
+
+- 两个中转口只监听 **127.0.0.1**，不对外暴露；**SOCKS5 无认证**，但外网访问不到，且连不上外网时也不会被利用。
+- `state\sakura_core_cfg.json`、`state\clash_core.yaml` 里含**节点明文凭据**；已把这两个文件的 ACL 收紧到"仅当前用户可改"（`icacls ... (M)`）。
+- Clash 控制口 9097 在 **`core` 模式**下使用**每次启动随机生成的密钥**（24 字节 / 48 位十六进制），只写进 `state\clash_core.yaml`，**不会修改** Clash Verge 的 `config.yaml`；只有 `gui` 模式才会临时改写该密钥，并在退出时按 `state\clash.secret.bak` 还原。
+- Sakura 的 API 12440 无认证，但同样只监听回环。
+- 日志里可能出现节点名（如 `🇯🇵 日本 AnyTLS 04`），不含密码；分享日志前可自行脱敏。
+
+**English**
+
+- Both relays listen on **127.0.0.1** only; the SOCKS5 relay has **no authentication**, but it is unreachable from outside the machine.
+- `state\sakura_core_cfg.json` and `state\clash_core.yaml` contain **plaintext node credentials**; their ACL is restricted to the current user (`icacls ... (M)`).
+- In **`core` mode** the Clash controller on 9097 uses a **per-run random secret** (24 bytes / 48 hex chars) written only into `state\clash_core.yaml`; Clash Verge's real `config.yaml` secret is **not** touched. Only `gui` mode rewrites it temporarily and restores it from `state\clash.secret.bak` on exit.
+- Sakura's API on 12440 has no auth but also binds to loopback only.
+- Logs may contain node names but no passwords; redact them before sharing.
+
+---
+
+## 15. 已知限制 / Known limitations
+
+**中文**
+
+1. **没有开机自启**（刻意如此）。重启后要手动启动。
+2. 首次或缓存过期时会短启一次 Sakura 前端（约 5~10 秒窗口），无法完全避免。
+3. `core` 模式下 Clash Verge 的 **Merge / Script / Rules 等增强层不会生效**（日志会警告；默认空模板不算）。需要这些特性请用 `launch_mode: gui`。
+4. `core` 模式下 **TUN 关闭**，只支持系统代理 / 显式代理的程序；需要全局 TUN 的设备（某些游戏、UWP 应用）用不了。
+5. 运行期间**不会**刷新 Sakura 配置缓存（避免闪窗），过期只能在下次启动时处理。
+6. 代理软件的订阅到期、账号异常，看门狗无法修复，只能切到另一侧。
+7. 常量内存约 126 MB，来自内联 C# 的运行时编译；未做 `-OutputAssembly` 缓存优化。
+8. 吞吐测速受上游节点波动影响，单次数据仅供参考，策略已用中位数/尾部速率降噪。
+
+**English**
+
+1. **No auto-start** by design; you must start it manually after a reboot.
+2. On the first run (or when the cache expires) the Sakura front-end appears for about 5–10 s; unavoidable.
+3. In `core` mode Clash Verge **Merge / Script / Rules overlays do not apply** (a warning is logged; default empty templates do not count). Use `launch_mode: gui` if you need them.
+4. **TUN is off** in `core` mode: only apps that use the system proxy or an explicit proxy are covered; TUN-only devices (some games, UWP apps) won't work.
+5. The Sakura config cache is **not** refreshed while running (to avoid window flashes); expiry is handled on the next start.
+6. Subscription expiry or account problems inside a proxy service cannot be fixed by the watchdog — it can only switch sides.
+7. Constant ~126 MB RSS from runtime C# compilation (no `-OutputAssembly` caching yet).
+8. Throughput numbers vary with upstream nodes; medians and tail-rate sampling are used to damp noise.
+
+---
+
+## 变更记录 / Changelog
+
+| 版本 / Version | 变更 / Changes |
+|---|---|
+| v3 | 中英双语手册；core 模式（不起前端）；SOCKS5 中转；偏好侧策略（奶云优先）；自适应慢阈值；探测式代理还原；崩溃自愈与所有权标记；日志轮转；`恢复网络.cmd` |
+| v2 | 双内核管理、延迟/吞吐双层测量、节点轮换、系统代理守护 |
+| v1 | 单代理测速切换（每 10 秒各下 200 KB，约 3.2 GB/天） |
+
+---
+
+*文档版本 / Doc version: 2026-11-27 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3*

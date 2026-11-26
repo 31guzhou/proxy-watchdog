@@ -1,0 +1,56 @@
+﻿{
+    "interval_seconds":  10,
+    "relay_port":  17890,
+    "socks_port":  17891,
+    "speed":  {
+                  "probe_url":  "http://www.gstatic.com/generate_204",
+                  "probe_timeout_ms":  4000,
+                  "urls":  [
+                               "https://proof.ovh.net/files/10Mb.dat",
+                               "https://ash-speed.hetzner.com/100MB.bin"
+                           ],
+                  "max_bytes":  200000,
+                  "timeout_ms":  7000,
+                  "min_kbs":  20,
+                  "throughput_every_seconds":  120,
+                  "throughput_min_gap_seconds":  60
+              },
+    "switch":  {
+                   "fail_cycles_to_switch_relay":  2,
+                   "relay_margin":  1.5,
+                   "relay_confirm_cycles":  2,
+                   "node_fail_cycles":  3,
+                   "node_cooldown_seconds":  300,
+                   "node_min_interval_seconds":  30,
+                   "delay_timeout_ms":  2500,
+                   "delay_workers":  16,
+                   "delay_url":  "http://www.gstatic.com/generate_204",
+                   "side_restart_cooldown_seconds":  60,
+                   "max_side_restarts":  3
+               },
+    "clash":  {
+                  "name":  "Clash Verge",
+                  "app_exe":  "D:\\app\\Clash Verge\\clash-verge.exe",
+                  "core_exe":  "D:\\app\\Clash Verge\\verge-mihomo.exe",
+                  "proxy_port":  7897,
+                  "api_base":  "http://127.0.0.1:9097",
+                  "api_port":  9097,
+                  "verge_yaml":  "C:\\Users\\admin\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\verge.yaml",
+                  "clash_yaml":  "C:\\Users\\admin\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\config.yaml"
+              },
+    "sakura":  {
+                   "name":  "SakuraCat",
+                   "app_exe":  "D:\\app\\SakuraCat\\com.sakuracat.app.exe",
+                   "core_exe":  "C:\\Users\\admin\\AppData\\Roaming\\SakuraCat\\SakuraCat\\core.exe",
+                   "proxy_port":  12450,
+                   "api_base":  "http://127.0.0.1:12440",
+                   "api_port":  12440,
+                   "cache_days":  2
+               },
+    "prefer":  {
+                   "side":  "clash",
+                   "stickiness":  1.25,
+                   "return_ratio":  0.8
+               },
+    "launch_mode":  "core"
+}

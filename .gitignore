@@ -1,0 +1,26 @@
+# ---------------------------------------------------------------
+# 代理看门狗 / Proxy Watchdog — 不纳入版本库的内容
+# ---------------------------------------------------------------
+
+# 运行时日志（含节点名、每次启动的状态行） / runtime logs (contain node names)
+logs/
+
+# 运行时状态 + 内核配置缓存
+# ⚠️ state\clash_core.yaml 与 state\sakura_core_cfg.json 内含【节点明文凭据】，
+#    属于敏感信息，禁止入库。 / Both caches contain plaintext node credentials —
+#    never commit them.
+state/
+
+# 备份、临时文件 / backups and temp files
+*.bak
+*.tmp
+*.log
+*.log.1
+*.old
+
+# 编辑器 / 系统杂物 / editor and OS junk
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+$RECYCLE.BIN/

@@ -344,6 +344,8 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
 | `config.json` | 全部可调参数 / all tunables |
 | `README.md` | 本手册 / this manual |
+| `.gitignore` | 版本库忽略规则：`logs\`、`state\` 不入库 / VCS ignores `logs\` and `state\` |
+| `docs\` | 会话文档快照与文档目录说明 / session-doc snapshots and the docs index |
 | `logs\` | 运行日志 / logs |
 | `state\` | 运行时状态与内核配置缓存 / runtime state and config caches |
 

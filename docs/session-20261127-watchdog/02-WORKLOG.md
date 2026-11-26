@@ -116,3 +116,24 @@
 第一次改写在 `.cmd` 里又写了中文导致解析失败（同一个坑第二次踩）→ 改纯 ASCII + `ping` 替代 `timeout` + 增加 `verge-mihomo`/`core`/17890 端口检查。
 **03:26** 实测：5 秒内等到全部退出，watchdog=0、cores=0、17890 关闭、系统代理关闭。
 **03:30** 终检：3 个 `.cmd` 纯 ASCII、2 个 `.ps1` 带 BOM、无残留进程/端口/代理设置、语法全部 OK。
+
+## 2026-11-27 · 收尾后追加
+
+**03:47~03:52 中英双语手册**：把原 119 行中文 README 重写为 15 章、638 行、42 KB 的双语手册
+（`D:\all\1-vpn\README.md`），新增"给 AI agent 的操作手册"一章（硬性禁令、生命周期契约、
+标准验证脚本、测试开关、改码协议、10 条踩坑）。写作中发现并修正两处易错表述：
+① 控制口随机密钥只在 `core` 模式写进 `state\clash_core.yaml`，只有 `gui` 模式才临时改写
+`config.json` 的密钥（备份在 `state\clash.secret.bak`）；② 重复启动提示的原文是
+"检测到另一个看门狗实例正在运行，本实例退出。"且 exit 0。
+校对时发现**用户已于 03:49:45 手动启动看门狗**（31 秒就绪、6 端口全监听、系统代理已接管、
+连接数 41），只做只读核对未干扰；实时状态行与手册第 10 章逐字一致。
+
+**03:56 建本地 git 仓库**（用户要求"代码 + 文档 + 工作日志 + 交接一起 commit"）：
+- 仓库根 `D:\all\1-vpn`（`main` 分支），git 2.56.1（`C:\Program Files\Git\cmd\git.exe`，不在 PATH）
+- `.gitignore`：排除 `logs/`、`state/`、`*.bak/*.tmp/*.log`；`state\clash_core.yaml` 与
+  `state\sakura_core_cfg.json` 含**节点明文凭据**，绝不入库（已用 `git check-ignore` 验证）
+- 会话文档以**发布快照**形式复制进 `docs\session-20261127-watchdog\`，另写 `docs\README.md` 说明
+  "仓库内是快照、工作副本在 `D:\exper\...`"
+- 提交：`f59090f` 程序 + 双语手册（8 文件）· `63401b8` 会话文档快照（6 文件）
+- **尚未配置 remote / 未推送**：本机无 GitHub 凭据（无 Credential Manager 记录、无 SSH key、无 gh CLI），
+  等用户提供仓库 URL 后再 `git remote add origin <url>` + `push -u origin main`

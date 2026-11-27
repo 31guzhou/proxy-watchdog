@@ -675,6 +675,7 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 5b. 子进程会**继承父进程的套接字句柄**：给 `TcpListener` 开监听后必须 `WdJob.NoInherit(handle)`，否则父进程死后端口仍被占（"幽灵端口"），下次启动直接报端口被占用。内核启动后必须 `[WdJob]::Add(pid)`，否则看门狗一死内核变孤儿。 / Clear the inherit flag on listeners and put cores in the job object.
 6. SakuraCat 配置加密，不能直接 `-c config.json`；必须抢前端写的 `config.json.tmp`（15 ms 轮询）。 / Sakura config is encrypted; capture `config.json.tmp`.
 7. Clash 的 `clash-verge.yaml` 里没有 proxies；节点在 `profiles\<uid>.yaml`，`uid` 取自 `profiles.yaml` 的 `current`。 / Proxies live in `profiles\<uid>.yaml`.
+8a. 提交说明里别带 `>` `<` `|`（旧版 `提交推送.cmd` 会把 `->` 当成重定向，在仓库里生成垃圾文件；已在 v3.3 修掉：不再 echo 说明，改由 git 自己打印）。 / Avoid `>` `<` `|` in commit messages.
 8. mihomo 要 `-d <配置目录>` 才能找到 geo 文件。 / mihomo needs `-d` for geo files.
 9. `icacls` 收紧用 `(M)`，用 `(R,W)` 会让原子替换失败。 / Use `(M)`.
 10. 复杂命令先写成临时 `.ps1` 再执行，避免引号地狱。 / Write complex commands to a temp `.ps1` first.

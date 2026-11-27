@@ -43,7 +43,9 @@ if not errorlevel 1 (
 rem ---- 4) commit ------------------------------------------------------
 set "MSG=%~1"
 if "%MSG%"=="" set "MSG=update: %DATE% %TIME%"
-echo [INFO] committing: %MSG%
+rem NOTE: do NOT echo %MSG% here - a ">" inside the message would be parsed as a
+rem       redirection and create a junk file. The message is printed by git itself.
+echo [INFO] committing ^(message is shown by git below^) ...
 "%GIT%" -c i18n.commitEncoding=UTF-8 commit -m "%MSG%"
 if errorlevel 1 goto fail
 

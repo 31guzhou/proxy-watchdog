@@ -312,3 +312,50 @@
 ### 备注
 - zcode.z.ai 解析到 59.36.45.157（国内），同样被 RuleSet/cn 判直连；若该站也报地区不符，按同样方式加一条规则即可
 - 站点可能把上次的 REGION_MISMATCH 留在会话/本地存储，改完必须硬刷新（或开无痕窗口）
+---
+
+## 2026-11-28 02:10 「关闭代理后浏览器打不开」→ 异常退出守护 (v3.4)
+
+### 现场（用户反馈）
+「我现在关闭代理，但是我浏览器又用不了了，直接说代理和网络有问题」
+（Chrome 报 ERR_PROXY_CONNECTION_FAILED / 检查代理服务器和防火墙）
+
+### 实测证据
+| 项 | 值 |
+|---|---|
+| 系统代理 | ``ProxyEnable=1, ProxyServer=127.0.0.1:17890`` ← 关键 |
+| 17890 / 17891 | 无监听（中转已随看门狗消失） |
+| 7897 / 12450 | 无监听（内核已被作业对象连带杀死） |
+| 看门狗 | 不在（互斥体空闲；state\proxy.owned 记录 PID 22316 已死） |
+| state\ | proxy.owned / sysproxy.backup / pids.txt 全部还在 |
+| 主日志 | 最后一行 02:08:29 普通状态行，**没有任何退出/清理记录** |
+| 判定 | 走了 TerminateProcess 强杀路径：Ctrl 处理器没运行，注册表残留指向死端口 |
+
+临时处置（02:12 左右）：直接把 ProxyEnable 置 0 + 删 ProxyServer + InternetSetOption 刷新 → 直连恢复（baidu 200 / bing 302），浏览器可用。
+
+### 根因
+关窗口 / 注销 / 关机有 ``SetConsoleCtrlHandler`` 兜底；但**任务管理器「结束任务」、结束控制台宿主(conhost)、结束进程树**是 ``TerminateProcess``，
+不给任何执行代码的机会 → 系统代理残留 → 浏览器所有请求发到已死的 17890 → 「代理和网络有问题」。
+stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就是「关了就断网」。
+
+### 实现（v3.4）
+1. 新增 ``proxy-guard.ps1``：看门狗接管系统代理后拉起（``Start-Process -WindowStyle Hidden``，**独立控制台、不进作业对象**）
+   - 每秒检查：ParentPid 是否还活 + ``state\proxy.owned`` 是否还在
+   - 正常退出（标记已清）→ 立刻 exit，不留进程
+   - 异常消失 → 等 1.5s 复核 → 若已有新实例（互斥体被占）则跳过 → 否则调用 ``watchdog.ps1 -RepairNetwork``
+   - 日志 ``logs\guard_YYYYMMDD.log``；PID 记录 ``state\guard.pid``
+2. ``watchdog.ps1`` 新增 ``-RepairNetwork`` 修复模式：只做 Restore + 强停记录进程 + 清 state（含 guard.pid），**不启动内核/中转**
+3. ``Start-Guardian`` / ``Stop-Guardian``：启动后拉起、退出前收掉（按 guard.pid + 命令行特征识别，绝不盲杀 PID）
+4. ``stop-watchdog.ps1``：第 3 步**先收守护再强杀**（否则守护会把「脚本主动强杀」误判成异常退出，重复修复一次）；第 6 步删 guard.pid
+5. 版本 v3.3 → v3.4；README：§4 停止、§9 文件清单、§12 症状表首行、§13.3 强杀回归断言、§13.4 结构与踩坑 12/13、变更记录
+
+### 验证（两条路径都实测）
+- **A. 强杀**：启动 v3.4 → 02:15:52 接管（guard.pid=23532）→ ``Stop-Process -Force`` 强杀父进程
+  → 02:17:02 守护发现异常 → 02:17:04 修复完成 → ``ProxyEnable=0``、17890/17891 无监听、内核 0、state 只剩两个缓存、守护自行退出
+- **B. 优雅停止**：启动 → 接管 → ``stop-watchdog.ps1 -NoPause``（5s 优雅退出，exit 0）
+  → guard 日志「看门狗已正常退出(所有权标记已清除)，守护结束」（**没有**误修复）；state 只剩两个缓存、代理 ProxyEnable=0
+
+### 踩坑
+- ``edit`` 工具保存后会**丢掉 BOM** → PS 5.1 按 GBK 解析中文注释 → 脚本起不来（``Unexpected token 'logs')``）。
+  本次被坑一次。规则：**所有编辑结束后**再补 BOM，然后立刻 Parser::ParseFile。
+- 守护不要回显修复子进程的 stdout：子进程已把 ``[REPAIR]`` 明细写进同一个日志，父进程再回显会出现编码不一致的乱码行 → 改为只记录退出码。

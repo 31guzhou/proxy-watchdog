@@ -1,4 +1,4 @@
-﻿# Proxy Watchdog v3.3 · 代理看门狗 v3.3
+# Proxy Watchdog v3.4 · 代理看门狗 v3.4
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -154,7 +154,11 @@ Two first-run behaviours:
 | **双击 `停止看门狗.cmd`** | 最推荐。打印 6 步进度、最多等 45 秒优雅退出；等不到就按 PID 记录 + 命令行特征强杀，然后还原系统代理、清理 `state\`，最后打印汇总并**停住窗口**（不会一闪而过）。清理干净时退出码为 0 |
 | 窗口里按 **Q** | 方便，但运行期间会吞掉你按的其他键（副作用） |
 | **Ctrl+C** | 标准中断，走同一套完整清理 |
-| **直接关窗口 / 任务管理器强杀** | 也安全：内核放在 **Job Object**（`KILL_ON_JOB_CLOSE`）里，看门狗进程一消失，两个内核会被系统**连带杀死**；关窗口还会顺带还原系统代理、清掉状态文件 |
+| **直接关窗口 / 任务管理器强杀** | 也安全：内核放在 **Job Object**（`KILL_ON_JOB_CLOSE`）里，看门狗进程一消失，两个内核会被系统**连带杀死**；关窗口还会顺带还原系统代理、清掉状态文件。**即使是被任务管理器"结束任务"这种完全没机会执行代码的强杀**，独立运行的"异常退出守护"（`proxy-guard.ps1`）也会在 1~3 秒内还原系统代理、清状态文件、收掉遗留内核 |
+
+> **v3.4 起有"异常退出守护"**：接管系统代理后，看门狗会再拉起一个**隐藏的独立进程** `proxy-guard.ps1`（独立控制台，不属于作业对象，无窗口无托盘）。
+> 它每秒检查看门狗是否还活着：**正常退出** → 立刻自行消失（不留进程）；**被强杀** → 调用 `watchdog.ps1 -RepairNetwork` 还原系统代理 + 清残留 + 强停遗留内核，然后退出。
+> 所以现在不会再有"关了代理、浏览器却报『检查代理服务器和防火墙』"这种情况。守护自己的日志在 `logs\guard_YYYYMMDD.log`。
 
 正常停止（Q / Ctrl+C / 停止脚本）依次做：
 
@@ -192,7 +196,9 @@ Four stop methods, all ending with "cores + relays + system proxy cleaned up":
 | **Double-click `停止看门狗.cmd`** | Recommended. Prints 6 numbered steps, waits up to 45 s for a graceful exit, then force-kills by PID record + command-line signature, restores the system proxy, cleans `state\`, and **pauses** so the window stays readable. Exit code 0 = fully clean |
 | Press **Q** in the window | Convenient, but it swallows other key presses while running |
 | **Ctrl+C** | Standard interrupt, same full cleanup |
-| **Close the window / kill from Task Manager** | Also safe: both cores live in a **Job Object** (`KILL_ON_JOB_CLOSE`), so the OS kills them the moment the watchdog process disappears; closing the window also restores the proxy and drops the state files |
+| **Close the window / kill from Task Manager** | Also safe: both cores live in a **Job Object** (`KILL_ON_JOB_CLOSE`), so the OS kills them the moment the watchdog process disappears; closing the window also restores the proxy and drops the state files. Even a hard Task Manager kill — with no chance to run cleanup code — is covered by the **exit guard** (`proxy-guard.ps1`) described below |
+
+> **Since v3.4 there is an "exit guard"**: after taking over the system proxy, the watchdog starts a **hidden, independent process** `proxy-guard.ps1` (own console, not a job member, no window, no tray). Every second it checks whether the watchdog is still alive: normal exit → it disappears immediately; hard kill → it runs `watchdog.ps1 -RepairNetwork`, which restores the system proxy, cleans the leftovers and force-stops orphan cores, then exits. That is why "I turned the proxy off and the browser now says *checking the proxy server and firewall*" can no longer happen. Its log is `logs\guard_YYYYMMDD.log`.
 
 A normal stop performs, in order: stop the relays → gracefully shut down both cores (`taskkill` without `/F`, force-kill only after 2.5 s) → **probe-based** system-proxy restore (restore if the original port is alive, otherwise disable it) → restore `verge.yaml` and the Clash controller secret field by field → delete the runtime files in `state\` → close the job object (anything left inside is terminated).
 
@@ -431,7 +437,8 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
 | `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
 | `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
-| `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2300 行）/ main program |
+| `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2800 行）/ main program |
+| `proxy-guard.ps1` | **异常退出守护**：看门狗被强杀时自动还原系统代理（隐藏进程，由看门狗拉起）/ exit guard: restores the system proxy when the watchdog is hard-killed |
 | `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
 | `config.json` | 全部可调参数 / all tunables |
 | `README.md` | 本手册 / this manual |
@@ -449,6 +456,7 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `core_sakura.out.log` / `core_sakura.err.log` | Sakura 内核 stdout / stderr |
 | `restore_YYYYMMDD.log` | `恢复网络.cmd` 的日志 / restore log |
 | `stop_YYYYMMDD.log` | `停止看门狗.cmd` 的执行记录（每步做了什么）/ stop-script log |
+| `guard_YYYYMMDD.log` | 异常退出守护的记录：是否正常退出 / 何时检测到强杀 / 修复结果 / exit-guard log |
 
 > Windows PowerShell 5.1 默认按 ANSI 读文件，直接 `Get-Content` 会乱码。**必须加 `-Encoding UTF8`**。
 > PowerShell 5.1 reads files as ANSI by default and shows mojibake. Always pass `-Encoding UTF8`.
@@ -468,6 +476,7 @@ Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
 | `proxy.owned` | 运行时 / runtime | **所有权标记**，异常退出靠它自愈 / ownership marker used for crash self-heal |
 | `clash.secret.bak` | 仅 `gui` 模式，正常退出删除 / `gui` mode only, removed on clean exit | 控制口密钥原值备份 / backup of the original controller secret |
 | `STOP` | 出现即退出 / triggers exit | `停止看门狗.cmd` 写的停止信号 / stop flag |
+| `guard.pid` | 运行时 / runtime | 异常退出守护的 PID（正常退出自动删除）/ PID of the exit guard, removed on clean exit |
 
 **强制刷新 Sakura 配置缓存**：删掉 `state\sakura_core_cfg.json` 再启动（会短启一次前端抓取，约 5~10 秒窗口）。
 **Force a Sakura config refresh**: delete `state\sakura_core_cfg.json` then start (one short front-end capture, ~5–10 s).
@@ -537,6 +546,7 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 
 | 症状 / Symptom | 原因 / Cause | 处理 / Action |
 |---|---|---|
+| **关掉代理后浏览器打不开网页，报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED`** | 关得太"硬"（任务管理器结束任务、控制台宿主崩溃）：系统代理还开着并指向已死的 17890，而中转已随作业对象消失 / hard kill left `ProxyEnable=1` pointing at a dead 17890 | **v3.4 起不用管**：异常退出守护会在 1~3 秒内自动还原代理（看 `logs\guard_YYYYMMDD.log`）；万一没生效，双击 `恢复网络.cmd` / auto-fixed since v3.4; otherwise run `恢复网络.cmd` |
 | 重启电脑后"没网" | 看门狗被强杀/关机时系统代理残留指向 17890 / stale system proxy pointing at a dead 17890 | 双击 **`恢复网络.cmd`**；或直接启动看门狗（启动第一步会自愈）/ run `恢复网络.cmd`, or just start the watchdog (self-heals first) |
 | 看不到窗口 | 默认终端是 Windows Terminal，看门狗是它的一个标签页 / default terminal is Windows Terminal and the watchdog is one of its tabs | 找 WT 的标签页；或用 `停止看门狗.cmd` 停掉重来 / look for the WT tab |
 | 两侧都显示失败 | 测速源被墙/超时 / speed-test sources blocked or timing out | 看 `logs\`；在 `config.json` 的 `speed.urls` 加备用源 / check logs, add fallback downloads |
@@ -620,12 +630,17 @@ Get-NetTCPConnection -State Listen -LocalPort 17890,17891,7897,9097,12440,12450 
 (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable  # 0
 Get-ChildItem 'D:\all\1-vpn\state' | Select-Object Name   # 只应剩 clash_core.yaml / sakura_core_cfg.json
 
-# 5) 强杀回归测试 / hard-kill regression test（可选, 验证 Job Object 真的生效）
+# 5) 强杀回归测试 / hard-kill regression test（验证 Job Object + 异常退出守护）
 Stop-Process -Id (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '[\\/]watchdog\.ps1"' -and $_.CommandLine -notmatch 'stop-watchdog' }).ProcessId -Force
-Start-Sleep 3
+Start-Sleep 5
 (Get-Process verge-mihomo,core -ErrorAction SilentlyContinue | Measure-Object).Count   # 必须 0: 作业对象连带杀
 Get-NetTCPConnection -State Listen -LocalPort 17890,17891 -ErrorAction SilentlyContinue   # 必须为空: 没有幽灵端口
+(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable  # 必须 0: 守护已还原
+Get-ChildItem 'D:\all\1-vpn\state' | Select-Object Name   # 必须只剩两个缓存: 守护已清状态
+Get-Content 'D:\all\1-vpn\logs\guard_20261128.log' -Encoding UTF8 -Tail 5   # 应看到"异常消失 -> 修复完成"
 ```
+
+强杀测试的预期时间线 / expected timeline of the hard-kill test: 强杀后 ≤1 s 守护发现 → +1.5 s 复核 → 2 s 内完成修复 → 守护自行退出。全程无需人工干预。
 
 测试用开关 / test switches（不会污染用户环境，自动退出 / auto-exits, does not disturb the user）:
 
@@ -662,7 +677,8 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 
 **结构速查 / Structure**（`watchdog.ps1`）：
 - 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdJob`（作业对象 + 句柄不可继承）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。
-- 关键函数：`Ensure-Side` / `Start-Side` / `Start-Core`（启动后 `Add-JobMember` 纳入作业）、`Clear-StaleRelayPort`（启动前清残留/幽灵端口）、`Measure-Probe` / `Measure-Throughput`、`Update-Relay`（选边）、`Try-NodeSwitch`（切节点）、`Build-ClashCoreConfig`、`Invoke-SakuraCapture` / `Get-SakuraCoreConfig`、`Update-Health`（崩溃重启）、`Assert-SysProxy`、`Write-OwnerMarker` / `Read-OwnerMarker`、`Reload-ConfigIfChanged`、`Rotate-Logs`。
+- 关键函数：`Ensure-Side` / `Start-Side` / `Start-Core`（启动后 `Add-JobMember` 纳入作业）、`Clear-StaleRelayPort`（启动前清残留/幽灵端口）、`Start-Guardian` / `Stop-Guardian`（拉起/收掉异常退出守护）、`Measure-Probe` / `Measure-Throughput`、`Update-Relay`（选边）、`Try-NodeSwitch`（切节点）、`Build-ClashCoreConfig`、`Invoke-SakuraCapture` / `Get-SakuraCoreConfig`、`Update-Health`（崩溃重启）、`Assert-SysProxy`、`Write-OwnerMarker` / `Read-OwnerMarker`、`Reload-ConfigIfChanged`、`Rotate-Logs`。
+- 异常退出守护：`proxy-guard.ps1`（独立隐藏进程，盯 `watchdog.ps1` 的 PID + `state\proxy.owned`）；看门狗侧对应 `watchdog.ps1 -RepairNetwork` 修复模式（只还原代理 + 清残留，不启动任何东西）。
 - 停止侧：`stop-watchdog.ps1`（6 步 + 强杀兜底 + 代理还原 + 状态清理 + 汇总），`停止看门狗.cmd` 只是它的 ASCII 外壳。
 - 单实例互斥体 `Local\ProxyWatchdog_1_vpn`。
 
@@ -680,6 +696,8 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 9. `icacls` 收紧用 `(M)`，用 `(R,W)` 会让原子替换失败。 / Use `(M)`.
 10. 复杂命令先写成临时 `.ps1` 再执行，避免引号地狱。 / Write complex commands to a temp `.ps1` first.
 11. **本机直连 GitHub 常被阻断**：git 已全局配置为对 GitHub 七个域名走 `http://127.0.0.1:17890`（看门狗中转），`git push/clone` 无需额外参数，但**看门狗必须在跑**；`gh` 需要先 `$env:HTTPS_PROXY='http://127.0.0.1:17890'` 或用 `带代理运行.cmd`。详见第 5.1 节。 / Direct GitHub access is often blocked here: git is globally scoped to the watchdog relay (requires it running); `gh` needs `$env:HTTPS_PROXY` or the launcher. See 5.1.
+12. **`edit` 类工具保存后会丢掉 BOM**：每次都必须在**所有编辑结束后**重新补 BOM（否则 PS 5.1 按 GBK 读，中文注释把脚本解析搞崩，报 `Unexpected token`，且没有任何明显线索）。补完立刻 `Parser::ParseFile`。 / Editing tools strip the BOM: re-add it after the *last* edit, then parse-check.
+13. **异常退出守护必须是"独立进程 + 独立控制台"**：不能放进作业对象（否则跟内核一起被连带杀死），也不能挂在看门狗的控制台上（关窗时一起收到 CTRL_CLOSE）。抢占用的是 `Start-Process -WindowStyle Hidden`，用 `state\guard.pid` + 命令行特征做安全识别（绝不按 PID 盲杀）。 / The guard must be a separate process with its own console, outside the job object.
 
 ### 13.5 相关文档 / Related documents
 
@@ -858,6 +876,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.4 | **异常退出守护 `proxy-guard.ps1`**：接管系统代理后拉起一个隐藏独立进程，每秒盯看门狗 PID + 所有权标记；正常退出立刻自行消失，**被强杀（任务管理器结束任务/控制台宿主崩溃）则在 1~3 秒内自动执行 `watchdog.ps1 -RepairNetwork`**：还原系统代理、强停遗留内核、清状态文件。彻底解决"关掉代理后浏览器报『检查代理服务器和防火墙』"（旧版强杀时进程没机会跑清理，注册表残留 `ProxyEnable=1` → 死端口）。`-RepairNetwork` 修复模式新增；`停止看门狗.cmd` 会先收掉守护再动手（避免误判为异常退出而重复修复）；强杀回归测试新增"代理已还原 + 状态已清"断言 |
 | v3.3 | **自定义前置规则** `clash.prepend_rules`：把自定义规则插到订阅 `rules:` 最前面（优先级最高），用于修"域名被 `RULE-SET,cn,DIRECT` 判成直连导致网站看到真实国内 IP"这类问题；写入前会校验目标代理组是否存在，不存在则跳过并告警；默认已加 `DOMAIN,chat.z.ai` / `DOMAIN,z.ai` 走代理节点。新增第 16.2 节（z.ai `REGION_MISMATCH` 实测复盘） |
 | v3.2 | **停止可靠性重做**：`停止看门狗.cmd` 改为 6 步脚本（进度 / 45s 优雅等待 / 按 PID 记录强杀 / 端口确认 / 代理还原 / 状态清理 / 汇总 + 停住窗口 + 退出码）；内核放进 **Job Object**（`KILL_ON_JOB_CLOSE`），关窗、任务管理器强杀、崩溃都会**连带杀死内核**，不再有孤儿；监听句柄设为**不可继承**，消灭"幽灵端口"（父进程死了端口仍被占）；关窗处理器升级为「立即杀内核 + 还原代理 + 清状态」；启动时自动清理上次残留内核/幽灵端口；"是否在运行"改用**互斥体**判断（`停止看门狗.cmd`、`恢复网络.cmd` 同步改）；停止脚本跳过自身祖先进程链，绝不误杀调用者终端 |
 | v3.1 | 新增**出口 IP / 国别探测**（`config.geo`）：状态行显示出口 IP 与国别、日志记录、可选阻止切到国内出口；新增第 16 章说明「国内站点」判定与处置 |
@@ -867,4 +886,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.3*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.4*

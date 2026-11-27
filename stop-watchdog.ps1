@@ -267,6 +267,22 @@ if ($running) {
 # 3) 强制结束(看门狗 + 内核)
 Say-Step 3 $total '强制结束残留进程(看门狗 / 内核 / 前端)...'
 $killedList = @()
+# 先收掉"异常退出守护": 否则本脚本强杀看门狗时, 守护会把它当成异常退出而重复修复
+try {
+    $guardPidFile = Join-Path $StateDir 'guard.pid'
+    if (Test-Path $guardPidFile) {
+        $gtxt = ([System.IO.File]::ReadAllText($guardPidFile)).Trim()
+        if ($gtxt -match '^\d+$') {
+            $gid = [int]$gtxt
+            $gp = Get-CimInstance Win32_Process -Filter "ProcessId=$gid" -ErrorAction SilentlyContinue
+            if ($gp -and $gp.CommandLine -and $gp.CommandLine -like '*proxy-guard.ps1*') {
+                Write-Host ('  结束 异常退出守护 (PID ' + $gid + ')') -ForegroundColor Yellow
+                Stop-Process -Id $gid -Force -ErrorAction SilentlyContinue
+                $killedList += ('异常退出守护 (PID {0})' -f $gid)
+            }
+        }
+    }
+} catch { }
 $liveRun = Test-WatchdogRunning
 $procs = Get-ProjectProcess
 foreach ($p in $procs) {
@@ -374,7 +390,7 @@ if (-not $changed) { Say '  代理设置保持原样。' 'DarkGray' }
 # 6) 清理状态文件
 Say-Step 6 $total '清理状态残骸...'
 $removed = 0
-foreach ($f in @($StopFile, $PidFile, $MarkerFile, $BackupFile)) {
+foreach ($f in @($StopFile, $PidFile, $MarkerFile, $BackupFile, (Join-Path $StateDir 'guard.pid'))) {
     try {
         if (Test-Path $f) { Remove-Item -LiteralPath $f -Force -ErrorAction Stop; $removed++; Say ('  已删除 ' + (Split-Path $f -Leaf)) 'DarkGray' }
     } catch { Say ('  删除失败 ' + (Split-Path $f -Leaf) + ': ' + $_.Exception.Message) 'Yellow' }

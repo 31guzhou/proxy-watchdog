@@ -14,7 +14,8 @@
 #>
 param(
     [int]$RunSeconds = 0,          # >0: 自动运行N秒后退出(测试用)
-    [switch]$ForceThroughputTest   # 启动后立刻做一次吞吐测量与节点校验(测试用)
+    [switch]$ForceThroughputTest,  # 启动后立刻做一次吞吐测量与节点校验(测试用)
+    [switch]$RepairNetwork         # 修复模式: 只还原系统代理+清残留, 不启动任何东西(由 proxy-guard.ps1 调用)
 )
 
 $ErrorActionPreference = 'Stop'
@@ -88,7 +89,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.3 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.4 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -1133,6 +1134,55 @@ public static class WdCleanup
     }
 }
 
+# ---------- 修复模式 (由 proxy-guard.ps1 在看门狗被强杀后调用) ----------
+if ($RepairNetwork) {
+    $repairLog = Join-Path $script:Root ("logs\guard_{0}.log" -f (Get-Date -Format 'yyyyMMdd'))
+    $repairLines = New-Object System.Collections.Generic.List[string]
+    function Write-RepairLog {
+        param([string]$Message)
+        $line = "[{0}] [REPAIR] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
+        Write-Host $line -ForegroundColor DarkYellow
+        try { [System.IO.File]::AppendAllText($repairLog, $line + "`r`n", $U8NoBom) } catch { }
+    }
+    try {
+        $rp = 17890
+        $backupLines = @()
+        if (Test-Path $script:MarkerFile) {
+            foreach ($l in [System.IO.File]::ReadAllLines($script:MarkerFile)) {
+                if ($l -match '^RELAY=(\d+)') { $rp = [int]$Matches[1] }
+                elseif ($l.StartsWith('B|')) { $backupLines += $l.Substring(2) }
+            }
+        }
+        Write-RepairLog ("修复模式启动: 中转口={0}, 标记备份行数={1}" -f $rp, $backupLines.Count)
+        # 备份文件缺失时用标记里保存的原值重建(与正常启动的自愈逻辑一致)
+        if ($backupLines.Count -gt 0 -and -not (Test-Path $script:BackupFile)) {
+            try { [System.IO.File]::WriteAllLines($script:BackupFile, $backupLines, $U8NoBom) } catch { }
+            Write-RepairLog '已用所有权标记中的原值重建系统代理备份'
+        }
+        # 强杀后内核可能还活着(作业对象没机会收), 用强停模式一次性收拾
+        $note = [WdCleanup]::Run($script:PidFile, $script:BackupFile, $rp, $true)
+        Write-RepairLog ("清理完成: " + $note)
+        # 清状态文件(与正常退出保持一致, 避免下次启动误判)
+        foreach ($f in @($script:PidFile, $script:BackupFile, $script:MarkerFile, $script:StopFile, (Join-Path $script:Root 'state\guard.pid'))) {
+            try { if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue } } catch { }
+        }
+        Write-RepairLog '状态文件已清理, 系统代理已还原 -> 浏览器可正常上网'
+    } catch {
+        Write-RepairLog ("修复异常: " + $_.Exception.Message)
+        # 兜底: 直接关掉系统代理, 保证浏览器不再指向死端口
+        try {
+            $ik = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+            Set-ItemProperty $ik -Name ProxyEnable -Value 0 -Type DWord -ErrorAction Stop
+            Remove-ItemProperty $ik -Name ProxyServer -ErrorAction SilentlyContinue
+            [WdCleanup]::Broadcast()
+            Write-RepairLog '兜底完成: 系统代理已直接关闭'
+        } catch { Write-RepairLog ("兜底也失败: " + $_.Exception.Message) }
+    }
+    try { $script:Mutex.ReleaseMutex() } catch { }
+    try { $script:Mutex.Dispose() } catch { }
+    exit 0
+}
+
 # ---------- 配置 ----------
 $cfgPath = Join-Path $script:Root 'config.json'
 if (-not (Test-Path $cfgPath)) { Write-Log "缺少配置文件: $cfgPath" 'ERROR'; exit 1 }
@@ -1280,7 +1330,52 @@ function Add-JobMember {
     } catch { }
 }
 
-# 启动前清理上次残留(孤儿内核/幽灵端口), 避免"中转口已被占用"直接退出
+# ---------- 异常退出守护(proxy-guard): 被强杀也能还原系统代理 ----------
+function Stop-Guardian {
+    $gf = Join-Path $script:Root 'state\guard.pid'
+    try {
+        if (Test-Path $gf) {
+            $gid = 0
+            $txt = ([System.IO.File]::ReadAllText($gf)).Trim()
+            if ($txt -match '^\d+$') { $gid = [int]$txt }
+            if ($gid -gt 0 -and $gid -ne $PID) {
+                $gp = Get-CimInstance Win32_Process -Filter "ProcessId=$gid" -ErrorAction SilentlyContinue
+                # 只杀确实是本项目的守护进程, 绝不误杀
+                if ($gp -and $gp.CommandLine -and $gp.CommandLine -like '*proxy-guard.ps1*') {
+                    Stop-Process -Id $gid -Force -ErrorAction SilentlyContinue
+                }
+            }
+            Remove-Item $gf -Force -ErrorAction SilentlyContinue
+        }
+    } catch { }
+}
+
+function Start-Guardian {
+    $gf = Join-Path $script:Root 'state\guard.pid'
+    $guard = Join-Path $script:Root 'proxy-guard.ps1'
+    if (-not (Test-Path $guard)) {
+        Write-Log '缺少 proxy-guard.ps1，异常退出守护未启用(被强杀后需手动运行 恢复网络.cmd)' 'WARN'
+        return $false
+    }
+    Stop-Guardian          # 先清理上一轮残留
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    if (-not (Test-Path $psExe)) { $psExe = 'powershell.exe' }
+    try {
+        $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                     '-File', ('"' + $guard + '"'), '-ParentPid', [string]$PID, '-Root', ('"' + [string]$script:Root + '"'))
+        $gp = Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden -PassThru
+        if ($gp) {
+            try { [System.IO.File]::WriteAllText($gf, [string]$gp.Id, $U8NoBom) } catch { }
+            Write-Log ("异常退出守护已就绪 (guard.pid={0})：即使本进程被强杀，也会自动还原系统代理" -f $gp.Id) 'EVT'
+            return $true
+        }
+    } catch {
+        Write-Log ('异常退出守护启动失败: ' + $_.Exception.Message) 'WARN'
+    }
+    return $false
+}
+
+
 function Clear-StaleRelayPort {
     param([int]$Port)
     if (-not (Test-ListenPort $Port)) { return $true }
@@ -2652,6 +2747,7 @@ try {
     [WdCleanup]::TakeOver($script:RelayPort)
     Write-OwnerMarker
     Write-Log "系统代理已接管 -> 127.0.0.1:$($script:RelayPort) (已写所有权标记)" 'EVT'
+    Start-Guardian | Out-Null
     Write-Log '就绪。按 Q / Ctrl+C / 关闭窗口 = 全部退出；关机/注销会自动还原网络' 'START'
 
     if ($ForceThroughputTest) {
@@ -2774,6 +2870,7 @@ try {
     try { Restore-VergeYaml } catch { }
     try { Restore-ClashSecret } catch { }
     try { Remove-StateFiles } catch { }
+    try { Stop-Guardian } catch { }         # 标记已清, 守护会自行退出; 这里再兜一下保证不留进程
     try { [WdJob]::Kill() } catch { }      # 兜底: 作业内若还有漏网进程, 一并终止
     try { [WdJob]::Close() } catch { }
     Write-Log '================ 看门狗已退出 ================' 'STOP'

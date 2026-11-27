@@ -685,10 +685,68 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 
 ---
 
+## 16. 出口 IP 与「国内站点」判定 / Exit IP and "China site" detection
+
+**中文**
+
+有些站点（尤其国内公司的**国际版**产品，如 z.ai）会在页面加载时判断你的出口 IP 属于哪个国家/地区，
+若判成"中国"就提示"你在国内站点，正在跳转"。**代理开着也可能被判成国内**，常见原因有三类：
+
+1. **节点出口不在它声称的国家**：机场把"香港/日本"节点卖给你，但出口 IP 实际落在别的国家或国内号段；
+2. **港澳台/亚太 IP 被国内 IP 库归入"中国"**：例如香港 HKT 的 IP，在部分国内库里显示"中国 香港"，
+   站点若只比较国家字段就会误判；
+3. **页面是代理生效前加载的**：SPA 只在首次加载时判定一次，之后不会自动重查——启动看门狗后必须**硬刷新**。
+
+看门狗从 v3.1 起内置**出口国别探测**：每 `check_every_seconds`（默认 600 秒）或节点变化时，
+分别经两侧代理查一次出口 IP 与国别，写进日志和状态行：
+
+```
+[01:11:03] [EVT] 出口 clash: 135.136.140.5 / JP 日本
+状态行末尾: ... | 首选 奶云/Clash | 出口 135.136.140.5 JP
+```
+
+若出口被判为国内，会标 `(国内)`，并可按配置**阻止切过去**（`avoid_domestic_exit`）。
+
+| 配置项 / Key (`config.json` → `geo`) | 默认 / Default | 含义 / Meaning |
+|---|---|---|
+| `enabled` | `true` | 开关出口国别探测 / enable exit-IP country probing |
+| `check_every_seconds` | `600` | 复检周期；节点一变化立即重查 / interval; node change forces a re-check |
+| `api` | `http://ip-api.com/json/?lang=zh-CN` | 查询接口，需支持被代理访问 / geo API（must work through the proxy; use **http**, not https） |
+| `domestic_countries` | `["CN"]` | 视为"国内"的国家码 / country codes treated as domestic |
+| `avoid_domestic_exit` | `true` | 当前侧可用时，拒绝切到被判国内的出口 / refuse to switch to a domestic exit while the active side is fine |
+| `domestic_nodes` | `[]` | 额外把哪些**节点名**当作国内出口（按名字模糊匹配）/ extra node names to treat as domestic |
+| `show_in_status` | `true` | 状态行显示出口 IP / show exit IP in the status line |
+
+**看到"国内站点"提示时的处理顺序**：
+
+1. 先看状态行末尾的出口 IP，确认它是境外（如 `JP`）；若显示 `(国内)`，说明当前节点出口真在国内或港澳台被判国内；
+2. **硬刷新页面**（`Ctrl+Shift+R`）或关掉标签页重新打开 —— 这是最常见的实际原因；
+3. 仍不行就在浏览器里打开 `https://ip.sb` 核对：若浏览器看到的 IP ≠ 状态行出口 IP，说明浏览器没走代理
+   （检查 Edge「设置 → 系统和性能 → 代理」是否跟随系统代理，或有没有装代理类扩展）；
+4. 换一个节点（奶云里挑日本/美国节点）后再刷新页面。
+
+**English**
+
+Some sites (notably the international editions of Chinese products, e.g. z.ai) decide your region from your
+**exit IP** at page-load time and show "you are on the China site, redirecting…". The proxy can be up and you can
+still be classified as China, for three common reasons: (1) the node's exit IP is not where the provider claims;
+(2) HK/Macau/Taiwan IPs are mapped to "China" by some Chinese IP databases; (3) **the page was loaded before the
+proxy took effect** — SPAs decide once and never re-check, so hard-refresh after starting the watchdog.
+
+Since v3.1 the watchdog probes each side's exit IP and country every `check_every_seconds` (or immediately when the
+node changes) and logs it plus appends it to the status line (`出口 135.136.140.5 JP`, with `(国内)` when classified
+as domestic). With `avoid_domestic_exit` enabled it refuses to switch to a domestic exit while the active side works.
+
+Remedy order when you see the "China site" prompt: check the exit IP in the status line → **hard-refresh the page**
+(`Ctrl+Shift+R`) → verify in the browser with `https://ip.sb` that it sees the same IP → switch to a JP/US node and reload.
+
+---
+
 ## 变更记录 / Changelog
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.1 | 新增**出口 IP / 国别探测**（`config.geo`）：状态行显示出口 IP 与国别、日志记录、可选阻止切到国内出口；新增第 16 章说明「国内站点」判定与处置 |
 | v3 | 中英双语手册；core 模式（不起前端）；SOCKS5 中转；偏好侧策略（奶云优先）；自适应慢阈值；探测式代理还原；崩溃自愈与所有权标记；日志轮转；`恢复网络.cmd` |
 | v2 | 双内核管理、延迟/吞吐双层测量、节点轮换、系统代理守护 |
 | v1 | 单代理测速切换（每 10 秒各下 200 KB，约 3.2 GB/天） |

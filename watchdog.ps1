@@ -552,6 +552,35 @@ public static class WdNet
         return "[A]" + ra + "[B]" + rb;
     }
 
+    // 抓取小段文本正文(出口 IP / 国别查询用), 走指定端口的代理
+    public static string Fetch(int port, string url, int timeoutMs, int maxChars)
+    {
+        HttpWebResponse resp = null;
+        try
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Proxy = new WebProxy("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.KeepAlive = false;
+            req.UserAgent = "ProxyWatchdog/3";
+            resp = (HttpWebResponse)req.GetResponse();
+            int status = (int)resp.StatusCode;
+            if (status >= 400) return "FAIL|HTTP" + status.ToString(CultureInfo.InvariantCulture);
+            using (StreamReader rd = new StreamReader(resp.GetResponseStream(), U8))
+            {
+                char[] buf = new char[maxChars];
+                int n = rd.Read(buf, 0, maxChars);
+                if (n <= 0) return "FAIL|EMPTY";
+                return "OK|" + status.ToString(CultureInfo.InvariantCulture) + "|" + new string(buf, 0, n);
+            }
+        }
+        catch (Exception e) { return "ERR|" + e.GetType().Name; }
+        finally { if (resp != null) { try { resp.Close(); } catch { } } }
+    }
+
     public static string DelayBatch(string apiBase, string auth, string namesNl, string testUrl, int timeoutMs, int workers)
     {
         string[] names = namesNl.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
@@ -917,6 +946,31 @@ $script:PreferSide     = if ($script:Cfg.prefer -and $script:Cfg.prefer.side) { 
 $script:PreferStickiness  = if ($script:Cfg.prefer -and $null -ne $script:Cfg.prefer.stickiness) { [double]$script:Cfg.prefer.stickiness } else { 1.25 }
 $script:PreferReturnRatio = if ($script:Cfg.prefer -and $null -ne $script:Cfg.prefer.return_ratio) { [double]$script:Cfg.prefer.return_ratio } else { 0.8 }
 $script:LaunchMode     = if ($script:Cfg.launch_mode) { [string]$script:Cfg.launch_mode } else { 'core' }
+# ---------- 出口 IP / 国别守护 ----------
+$script:GeoEnabled    = $false
+$script:GeoEvery      = 600
+$script:GeoApi        = 'http://ip-api.com/json/?lang=zh-CN'
+$script:GeoDomesticCc = @('CN')
+$script:GeoAvoid      = $false
+$script:GeoBadNodes   = @()
+$script:GeoShow       = $true
+$script:GeoState      = @{}
+$script:GeoNodeSeen   = @{}
+$script:GeoBlockLogged = $false
+$script:LastGeoTime   = [datetime]::MinValue
+function Read-GeoConfig {
+    param($Cfg)
+    if (-not $Cfg -or -not $Cfg.geo) { return }
+    $g = $Cfg.geo
+    if ($null -ne $g.enabled)      { $script:GeoEnabled = [bool]$g.enabled }
+    if ($null -ne $g.check_every_seconds) { $script:GeoEvery = [int]$g.check_every_seconds }
+    if ($g.api)                   { $script:GeoApi = [string]$g.api }
+    if ($null -ne $g.domestic_countries) { $script:GeoDomesticCc = @($g.domestic_countries | ForEach-Object { ([string]$_).ToUpper() }) }
+    if ($null -ne $g.avoid_domestic_exit) { $script:GeoAvoid = [bool]$g.avoid_domestic_exit }
+    if ($null -ne $g.domestic_nodes) { $script:GeoBadNodes = @($g.domestic_nodes) }
+    if ($null -ne $g.show_in_status) { $script:GeoShow = [bool]$g.show_in_status }
+}
+Read-GeoConfig $script:Cfg
 $script:ClashCoreCfgFile = Join-Path $script:Root 'state\clash_core.yaml'
 $script:SakuraCoreCfgFile = Join-Path $script:Root 'state\sakura_core_cfg.json'
 $script:SakuraCacheDays  = if ($script:Cfg.sakura -and $null -ne $script:Cfg.sakura.cache_days) { [int]$script:Cfg.sakura.cache_days } else { 2 }
@@ -1253,6 +1307,7 @@ function Reload-ConfigIfChanged {
         if ($null -ne $new.prefer.stickiness) { $script:PreferStickiness = [double]$new.prefer.stickiness }
         if ($null -ne $new.prefer.return_ratio) { $script:PreferReturnRatio = [double]$new.prefer.return_ratio }
     }
+    Read-GeoConfig $new
     if ($script:TestUrlIdx -ge $script:TestUrls.Count) { $script:TestUrlIdx = 0 }
     Write-Log 'config.json 已热更新(阈值/测速源/间隔生效; 端口类需重启)' 'EVT'
 }
@@ -1703,6 +1758,87 @@ function Measure-Throughput {
     return @{ Clash = (Parse-Speed $p.A); Sakura = (Parse-Speed $p.B) }
 }
 
+# ---------- 出口 IP / 国别守护 ----------
+# 目的: 有些机场的"香港/日本"节点出口 IP 其实落在中国电信/联通号段里,
+#       国际 IP 库判成 HK/JP, 但国内 IP 库(以及 z.ai 这类国内公司的站点)会判成中国,
+#       于是登录页会提示"识别到你在国内站点"。本模块把出口 IP 与国别测出来并写进状态行,
+#       必要时阻止切到被判定为国内的出口。
+function Get-SideExitGeo {
+    param([string]$Sk)
+    $s = $script:Sides[$Sk]
+    if (-not $s -or -not $s.ProxyPort) { return $null }
+    $r = [WdNet]::Fetch([int]$s.ProxyPort, $script:GeoApi, 8000, 2000)
+    if (-not $r -or -not $r.StartsWith('OK|')) { return $null }
+    $parts = $r.Split('|', 3)
+    if ($parts.Count -lt 3) { return $null }
+    try { $j = $parts[2] | ConvertFrom-Json } catch { return $null }
+    # 兼容两种格式: ip-api.com 用 query/countryCode, ipinfo.io 用 ip/country
+    $ip = ''
+    if ($j.query) { $ip = [string]$j.query }
+    elseif ($j.ip) { $ip = [string]$j.ip }
+    $cc = ''
+    if ($j.countryCode) { $cc = ([string]$j.countryCode).ToUpper() }
+    elseif ($j.country -and ([string]$j.country).Length -eq 2) { $cc = ([string]$j.country).ToUpper() }
+    $country = ''
+    if ($j.countryName) { $country = [string]$j.countryName }
+    elseif ($j.country) { $country = [string]$j.country }
+    if (-not $ip -or -not $cc) { return $null }
+    return @{ Ip = $ip; Cc = $cc; Country = $country; Domestic = $false; At = (Get-Date) }
+}
+
+function Test-SideDomestic {
+    param([string]$Sk)
+    if (-not $script:GeoEnabled) { return $false }
+    $st = $script:GeoState[$Sk]
+    if (-not $st) { return $false }
+    return [bool]$st.Domestic
+}
+
+function Get-SideExitText {
+    param([string]$Sk)
+    $st = $script:GeoState[$Sk]
+    if (-not $st -or -not $st.Ip) { return '出口 未知' }
+    $mark = if ($st.Domestic) { '(国内)' } else { '' }
+    return ("出口 {0} {1}{2}" -f $st.Ip, $st.Cc, $mark)
+}
+
+function Update-ExitGeo {
+    if (-not $script:GeoEnabled) { return }
+    $now = Get-Date
+    # 节点名变了 -> 立刻重查(出口 IP 跟着节点走)
+    $nodeChanged = $false
+    foreach ($sk in @('clash','sakura')) {
+        try {
+            $info = [string](Get-ActiveNodeInfo $sk)
+            if ($info) {
+                $prev = [string]$script:GeoNodeSeen[$sk]
+                if ($prev -and $prev -ne $info) { $nodeChanged = $true }
+                $script:GeoNodeSeen[$sk] = $info
+            }
+        } catch { }
+    }
+    if ((($now - $script:LastGeoTime).TotalSeconds -lt $script:GeoEvery) -and -not $nodeChanged) { return }
+    $script:LastGeoTime = $now
+    foreach ($sk in @('clash','sakura')) {
+        $g = Get-SideExitGeo $sk
+        if (-not $g) { continue }
+        $g.Domestic = ($script:GeoDomesticCc -contains [string]$g.Cc)
+        if ($script:GeoBadNodes.Count -gt 0) {
+            $nm = [string]$script:GeoNodeSeen[$sk]
+            foreach ($n in $script:GeoBadNodes) {
+                if ($n -and $nm -and ($nm -like "*$n*")) { $g.Domestic = $true; break }
+            }
+        }
+        $old = $script:GeoState[$sk]
+        $changed = (-not $old) -or ($old.Ip -ne $g.Ip) -or ($old.Cc -ne $g.Cc) -or ([bool]$old.Domestic -ne [bool]$g.Domestic)
+        $script:GeoState[$sk] = $g
+        if ($changed) {
+            $tag = if ($g.Domestic) { ' [判定为国内出口, 国内站点/国内 IP 库会认成中国]' } else { '' }
+            Write-Log ("出口 {0}: {1} / {2} {3}{4}" -f $sk, $g.Ip, $g.Cc, $g.Country, $tag) 'EVT'
+        }
+    }
+}
+
 # ---------- 中转选边 ----------
 function Update-Relay {
     param([double]$ClashKbs, [double]$SakKbs, [double]$ClashProbe = -1, [double]$SakProbe = -1)
@@ -1730,10 +1866,22 @@ function Update-Relay {
     if ($curUsable) { $script:CurFail = 0 } else { $script:CurFail++ }
 
     $switchTo = $null; $reason = ''
+    # 出口国别守护: 另一侧出口被判为国内时, 当前侧还能用就不切过去
+    $curDomestic = Test-SideDomestic $cur
+    $othDomestic = Test-SideDomestic $othKey
+    $geoBlock = ($script:GeoAvoid -and $othDomestic -and -not $curDomestic)
     if ($othUsable -and $script:CurFail -ge [int]$script:Cfg.switch.fail_cycles_to_switch_relay) {
-        # 当前侧连续不可用 -> 立即换到另一侧(即使对方吞吐未知, 只要探测通就上)
+        # 当前侧连续不可用 -> 立即换到另一侧(保网优先, 即使那一侧出口被判为国内)
         $switchTo = $othKey
         $reason = "当前侧连续$($script:CurFail)次不可用"
+    } elseif ($geoBlock -and $curUsable) {
+        # 当前侧可用且出口正常 -> 拒绝切到国内出口
+        $script:Cand = $null; $script:CandCycles = 0
+        if (-not $script:GeoBlockLogged) {
+            $script:GeoBlockLogged = $true
+            $ip = [string]$script:GeoState[$othKey].Ip
+            Write-Log ("国别守护: 拒绝切到 $othKey (出口 $ip 被判定为国内), 保持 $($cur)") 'WARN'
+        }
     } elseif ($cur -eq $prefer) {
         # 当前就是偏好侧: 只有另一侧"明显更快"(要跨过更高的门槛)才切走
         if ($othOk -and $curOk -and $othK -ge ($curK * $margin * $stick)) {
@@ -1747,7 +1895,11 @@ function Update-Relay {
         }
     } else {
         # 当前是备用侧: 偏好侧恢复可用就切回来
-        if ($preferUsable -and -not $curUsable) {
+        if ($script:GeoAvoid -and $curDomestic -and -not $othDomestic -and $preferUsable) {
+            # 当前侧出口被判为国内, 另一侧出口正常且可用 -> 优先切回
+            $switchTo = $prefer
+            $reason = '当前侧出口判定为国内, 切回境外出口'
+        } elseif ($preferUsable -and -not $curUsable) {
             $switchTo = $prefer
             $reason = '当前侧不可用, 回切偏好侧'
         } elseif ($preferOk -and $curOk -and $preferK -ge ($curK * $retRatio)) {
@@ -1765,6 +1917,9 @@ function Update-Relay {
         try { [WdSocks]::Configure($script:Sides[$switchTo].ProxyPort) } catch { }
         Write-Log ("中转切换: {0} -> {1} ({2}; Clash={3}KB/s, Sakura={4}KB/s)" -f `
             $cur, $switchTo, $reason, (Format-Kbs $ClashKbs), (Format-Kbs $SakKbs)) 'EVT'
+        if (Test-SideDomestic $switchTo) {
+            Write-Log ('注意: 已切到 ' + $switchTo + ', 其出口 IP 被判定为国内(部分站点会提示国内站点)') 'WARN'
+        }
         $script:RelayBackend = $switchTo
         $script:CurFail = 0; $script:Cand = $null; $script:CandCycles = 0
         $script:Sides[$switchTo].Slow = 0
@@ -2221,6 +2376,9 @@ try {
             Update-Health 'clash'
             Update-Health 'sakura'
 
+            # 出口 IP / 国别检测(自带节流, 节点变化时立即刷新)
+            Update-ExitGeo
+
             # 轻量延迟探测(每轮, 几KB)
             $pr = Measure-Probe
             $script:Sides.clash.ProbeMs = $pr.Clash
@@ -2281,11 +2439,14 @@ try {
                 'sakura' { 'SakuraCat' }
                 default  { '无' }
             }
-            Write-Status ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}" -f `
+            $geoText = if ($script:GeoShow) { Get-SideExitText $active } else { '' }
+            $sep = if ($script:GeoShow) { ' | ' } else { '' }
+            Write-Status ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}" -f `
                 (Format-Ms $pr.Clash), (Format-Ms $pr.Sakura), `
                 (Format-Kbs $script:ThrClash), (Format-Kbs $script:ThrSakura), `
                 $actName, $script:Sides[$active].ProxyPort, `
-                $script:RelayPort, $script:SocksPort, $nodeInfo, [WdRelay]::LiveCount, $prefName)
+                $script:RelayPort, $script:SocksPort, $nodeInfo, [WdRelay]::LiveCount, $prefName, `
+                $sep, $geoText)
         } catch {
             Write-Log ("循环异常: " + $_.Exception.Message) 'ERROR'
         }

@@ -1,4 +1,4 @@
-﻿{
+{
     "interval_seconds":  10,
     "relay_port":  17890,
     "socks_port":  17891,
@@ -51,6 +51,15 @@
                    "side":  "clash",
                    "stickiness":  1.25,
                    "return_ratio":  0.8
+               },
+    "geo":    {
+                   "enabled":  true,
+                   "check_every_seconds":  600,
+                   "api":  "http://ip-api.com/json/?lang=zh-CN",
+                   "domestic_countries":  [ "CN" ],
+                   "avoid_domestic_exit":  true,
+                   "domestic_nodes":  [  ],
+                   "show_in_status":  true
                },
     "launch_mode":  "core"
 }

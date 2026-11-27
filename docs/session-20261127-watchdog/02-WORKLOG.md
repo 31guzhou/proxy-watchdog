@@ -169,3 +169,30 @@
 - 非交互模式 `-q`：不暂停、用退出码 0/1 汇报，供 agent 调用
 - README 补 5.1 节「一键提交推送」、文件表、§13.4 改码协议末尾
 - 这个提交本身就用 `提交推送.cmd` 完成，等于一次真实自测
+
+## 2026-11-28 · z.ai「识别到你在国内」排查 + 出口国别守护
+
+**用户问题**：开着看门狗，登录 z.ai 仍提示识别到国内站点。
+
+排查（全部实测）：
+- 看门狗在跑：17890/17891 + 7897/9097 + 12440/12450 全监听，系统代理 = `127.0.0.1:17890`
+- 出口 IP 实测：Clash 侧 `135.136.140.5`（ipinfo/ip-api/ip.sb/cloudflare 全部判 **JP 东京, AS931 Hyonix**）；
+  Sakura 侧 `119.237.242.63`，**APNIC RDAP 权威确认是 HKT 香港（NETVIGATOR, country=HK）**
+  —— 我一度误判为"中国电信广东段"，被 RDAP 纠正，纪律：归属结论以 RIR 数据为准
+- 浏览器：Edge 有 **49 条** ESTABLISHED 连接到 17890 → 浏览器确实走了代理；无代理类扩展、无 `--proxy-server`、hosts 无劫持
+- z.ai 侧：`/api/config` 两个出口返回完全一致；前端 JS 里 `pV="overseas"`、`x-region` 头写死；
+  存在 "Based on your region, we're redirecting you to … Go to China site" 弹窗组件 → **判定发生在页面加载时**
+- 时间线：11-27 14:02 用户按 Q 停止 → 11-28 00:40 才重新启动，**中间 10 小时浏览器直连（真实国内 IP）**；
+  且 00:47:22–00:51:47 走的是 Sakura 香港节点
+- 结论：**代理没坏**，最可能是页面在代理生效前/香港节点时段加载，SPA 不会自行重判 → 需硬刷新；
+  次因是港澳台 IP 在部分国内库里归入"中国"
+
+已实现（v3.1）：
+- C# 新增 `WdNet.Fetch(port,url,timeout,maxChars)`（走指定代理口抓小段正文）
+- PS 新增 `Get-SideExitGeo` / `Test-SideDomestic` / `Get-SideExitText` / `Update-ExitGeo` / `Read-GeoConfig`
+- `Update-Relay` 增加国别闸门：另一侧被判国内且当前侧可用 → 拒绝切换；当前侧国内且另一侧正常 → 切走
+- 状态行追加 `| 出口 <ip> <cc>`（国内时带 `(国内)`）；`config.json` 新增 `geo` 段
+- 实测：`ip-api` 的 **http** 端点可用、https 不行；测试实例（独立互斥体/17892-17893/不改系统代理）跑 100 秒，
+  输出 `出口 clash: 135.136.140.5 / JP 日本`、`出口 sakura: 155.254.124.196 / TW 台湾`，退出清理正常
+- 踩坑：编辑工具会丢掉 `.ps1` 的 BOM，每次改完必须重写 BOM 再 `ParseFile` 校验（本轮又踩一次）
+- 副作用：测试实例重启过 Clash 内核，真实看门狗已在 01:12 自动接管恢复，系统代理仍指向 17890

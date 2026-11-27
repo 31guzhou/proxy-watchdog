@@ -1,4 +1,4 @@
-﻿# Proxy Watchdog v3 · 代理看门狗 v3
+﻿# Proxy Watchdog v3.2 · 代理看门狗 v3.2
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -147,22 +147,23 @@ Two first-run behaviours:
 
 ## 4. 停止 / Stop
 
-**中文** —— 按可靠性排序：
+**中文** —— 四种停止方式，效果都是「内核 + 中转 + 系统代理 全部收干净」：
 
 | 方式 | 说明 |
 |---|---|
-| **双击 `停止看门狗.cmd`** | 最可靠，从任何地方都能停（写 `state\STOP` 标志，并等待进程/端口清零，最多约 45 秒） |
+| **双击 `停止看门狗.cmd`** | 最推荐。打印 6 步进度、最多等 45 秒优雅退出；等不到就按 PID 记录 + 命令行特征强杀，然后还原系统代理、清理 `state\`，最后打印汇总并**停住窗口**（不会一闪而过）。清理干净时退出码为 0 |
 | 窗口里按 **Q** | 方便，但运行期间会吞掉你按的其他键（副作用） |
-| **Ctrl+C** | 标准中断 |
-| 直接关窗口 | 也安全：会按备份还原系统代理（带 300 ms 端口探测） |
+| **Ctrl+C** | 标准中断，走同一套完整清理 |
+| **直接关窗口 / 任务管理器强杀** | 也安全：内核放在 **Job Object**（`KILL_ON_JOB_CLOSE`）里，看门狗进程一消失，两个内核会被系统**连带杀死**；关窗口还会顺带还原系统代理、清掉状态文件 |
 
-正常停止会依次做：
+正常停止（Q / Ctrl+C / 停止脚本）依次做：
 
 1. 停掉 17890 / 17891 中转；
 2. **优雅关闭**两个内核（`taskkill` 不带 `/F`，2.5 秒内没退才强杀）；
 3. **探测式**还原系统代理 —— 原端口还活着就还原，死了就关闭（避免指向死端口）；
 4. 按字段还原 `verge.yaml`、还原 Clash 控制口密钥；
-5. 删除 `state\` 下的运行时文件（`pids.txt`、`sysproxy.backup`、`proxy.owned`、`STOP`）。
+5. 删除 `state\` 下的运行时文件（`pids.txt`、`sysproxy.backup`、`proxy.owned`、`STOP`）；
+6. 关闭作业对象（作业内若还有漏网进程一并终止）。
 
 日志最后两行应类似：
 
@@ -171,21 +172,33 @@ Two first-run behaviours:
 [STOP] ================ 看门狗已退出 ================
 ```
 
-**关机 / 注销**是另一条路径：只做**毫秒级关闭系统代理**（保证重启后有网），不做完整清理。
+`停止看门狗.cmd` 处理的异常场景（这就是它比"只写一个 STOP 文件"可靠的地方）：
+
+- 看门狗**卡死**：等不到优雅退出 → 强杀；
+- 看门狗**已经被关掉**但内核还在：只清内核和端口，不动任何 shell；
+- 系统代理仍指向已死的 17890：自动还原或关闭（恢复直连）；
+- 端口被**别的程序**占着：明确报告"不是自己的"，不会误杀。
+
+停止脚本自身的安全措施：遍历自己的**祖先进程链**并跳过（避免误杀调用它的终端/上层进程）；只处理命令行里带本项目路径的 `verge-mihomo / core / clash-verge / com.sakuracat.app`，以及 `-File ...\watchdog.ps1` 的 PowerShell（明确排除 `stop-watchdog.ps1`）。
+
+**关机 / 注销**是另一条路径：毫秒级关闭系统代理（保证重启后有网）、立即杀内核、清状态文件，不做完整清理。
+
 **English**
 
-Stop methods, ordered by reliability:
+Four stop methods, all ending with "cores + relays + system proxy cleaned up":
 
 | Method | Notes |
 |---|---|
-| **Double-click `停止看门狗.cmd`** | Most reliable, works from anywhere (writes the `state\STOP` flag, then waits up to ~45 s for processes and ports to clear) |
+| **Double-click `停止看门狗.cmd`** | Recommended. Prints 6 numbered steps, waits up to 45 s for a graceful exit, then force-kills by PID record + command-line signature, restores the system proxy, cleans `state\`, and **pauses** so the window stays readable. Exit code 0 = fully clean |
 | Press **Q** in the window | Convenient, but it swallows other key presses while running |
-| **Ctrl+C** | Standard interrupt |
-| Just close the window | Also safe: the system proxy is restored from the backup (with a 300 ms port probe) |
+| **Ctrl+C** | Standard interrupt, same full cleanup |
+| **Close the window / kill from Task Manager** | Also safe: both cores live in a **Job Object** (`KILL_ON_JOB_CLOSE`), so the OS kills them the moment the watchdog process disappears; closing the window also restores the proxy and drops the state files |
 
-A normal stop performs, in order: stop the relays → gracefully shut down both cores (`taskkill` without `/F`, force-kill only after 2.5 s) → **probe-based** system-proxy restore (restore if the original port is alive, otherwise disable it) → restore `verge.yaml` and the Clash controller secret field by field → delete the runtime files in `state\`.
+A normal stop performs, in order: stop the relays → gracefully shut down both cores (`taskkill` without `/F`, force-kill only after 2.5 s) → **probe-based** system-proxy restore (restore if the original port is alive, otherwise disable it) → restore `verge.yaml` and the Clash controller secret field by field → delete the runtime files in `state\` → close the job object (anything left inside is terminated).
 
-**Shutdown / logoff** takes a different path: it only disables the system proxy in milliseconds (so the machine has internet after reboot) and skips the full cleanup.
+`停止看门狗.cmd` handles the ugly cases a bare STOP file cannot: hung watchdog → force-kill; watchdog already gone but cores alive → clean only the cores and ports, never touch a shell; system proxy still pointing at a dead 17890 → restore or disable; port held by **another** program → reports it instead of killing the wrong thing. The script also walks and skips its own **ancestor chain**, so it can never kill the terminal that launched it.
+
+**Shutdown / logoff** takes a different path: it disables the system proxy in milliseconds (so the machine has internet after reboot), kills the cores immediately and drops the state files, skipping the full cleanup.
 
 ---
 
@@ -390,7 +403,8 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | 文件 / File | 作用 / Purpose |
 |---|---|
 | `启动看门狗.cmd` | 启动入口 / start entry point（纯 ASCII / ASCII-only） |
-| `停止看门狗.cmd` | 停止入口，写 `state\STOP` 并等待清零 / stop entry point |
+| `停止看门狗.cmd` | 停止入口：6 步进度 + 强杀兜底 + 还原代理 + 清状态 + 汇总 / stop entry point |
+| `stop-watchdog.ps1` | 停止实现（上面那个 `.cmd` 只是 ASCII 外壳）/ the stop implementation |
 | `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
 | `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
 | `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
@@ -411,6 +425,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `core_clash.out.log` / `core_clash.err.log` | Clash 内核 stdout / stderr |
 | `core_sakura.out.log` / `core_sakura.err.log` | Sakura 内核 stdout / stderr |
 | `restore_YYYYMMDD.log` | `恢复网络.cmd` 的日志 / restore log |
+| `stop_YYYYMMDD.log` | `停止看门狗.cmd` 的执行记录（每步做了什么）/ stop-script log |
 
 > Windows PowerShell 5.1 默认按 ANSI 读文件，直接 `Get-Content` 会乱码。**必须加 `-Encoding UTF8`**。
 > PowerShell 5.1 reads files as ANSI by default and shows mojibake. Always pass `-Encoding UTF8`.
@@ -481,13 +496,18 @@ About **126 MB** RSS, ~855 handles, 32 threads, no growth over long runs; mostly
 ### 快速判断它到底在不在跑 / Is it running?
 
 ```powershell
-# 最可靠: 17890 是否在监听 / most reliable: is 17890 listening?
-Get-NetTCPConnection -State Listen -LocalPort 17890
-# 或者看所有权标记 / or the ownership marker
+# 最可靠: 互斥体 Local\ProxyWatchdog_1_vpn 是否被占用 / most reliable: is the mutex held?
+$m = New-Object System.Threading.Mutex($false, 'Local\ProxyWatchdog_1_vpn')
+try { $got = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if ($got) { $m.ReleaseMutex(); 'NOT RUNNING' } else { 'RUNNING' }
+$m.Dispose()
+# 辅助: 所有权标记 / secondary: ownership marker
 Test-Path 'D:\all\1-vpn\state\proxy.owned'
 ```
 
-> ⚠️ **别看进程名判断**：命令行里带 `watchdog.ps1` 的进程会误报（比如你自己开的 shell）。
+> ⚠️ **不要只看 17890 端口**：纯崩溃残留的"幽灵端口"会让端口探测假阳性（v3.2 已从根上修掉，但老日志里的判断别信）。
+> ⚠️ **Don't rely on port 17890 alone**: leftover "ghost listeners" used to give false positives (fixed at the root in v3.2).
+> ⚠️ **也别只看进程名**：命令行里带 `watchdog.ps1` 的进程会误报（比如你自己开的 shell）。
 > ⚠️ **Do not judge by process name**: any shell whose command line contains `watchdog.ps1` gives a false positive.
 
 ### 症状 → 处理 / Symptom → action
@@ -500,7 +520,9 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 | SOCKS5 程序连不上 | 看门狗没跑（17891 只在运行时监听）/ watchdog not running | 启动看门狗 / start it |
 | Clash 内核起不来 | 订阅 profile 缺失/损坏、端口被占 / bad profile, port taken | 看 `logs\core_clash.err.log`；确认 Clash Verge 里有一个**可用订阅**并已选中 / check the log and the active profile |
 | Sakura 内核起不来 | 缓存损坏或过期抓不到 / corrupt or stale cache | 看 `logs\core_sakura.err.log`；删 `state\sakura_core_cfg.json` 重试（会自动重抓一次）/ delete the cache and retry |
-| 启动瞬间退出 | 17890/17891 已被占用（第二次实例、或别的程序）/ ports already in use | 先 `停止看门狗.cmd`；用 `Get-NetTCPConnection -LocalPort 17890` 找占用者 / stop first, find the owner |
+| 启动瞬间退出并报"中转口 17890 已被其他程序占用" | 17890 真的被别的程序占用（不是看门狗残留）/ 17890 is genuinely held by another program | 看日志里"检查是否上次残留"那一段：残留会自动清；仍失败就找出占用者改 `relay_port` / the log shows the stale-cleanup attempt; if it still fails, find the owner or change `relay_port` |
+| 双击 `停止看门狗.cmd` 感觉"没反应" | 旧版只写 STOP 文件、窗口一闪就关 / old version only wrote a flag and exited immediately | v3.2 起会打印 6 步进度并停住窗口；看 `logs\stop_YYYYMMDD.log` 与退出码（0 = 干净）/ v3.2 prints 6 steps and pauses; check the log and exit code |
+| 关窗/强杀后还有 `verge-mihomo` / `core.exe` 在跑 | 旧版内核是普通子进程，父进程死了就成孤儿 / old versions left orphan cores | v3.2 起内核在 Job Object 里，看门狗一死内核必被系统杀死；残留用 `停止看门狗.cmd` 清 / v3.2 kills them via the job object; use the stop script for leftovers |
 | 日志出现"检测到另一个看门狗实例正在运行，本实例退出。"（exit 0） | 单实例互斥体 `Local\ProxyWatchdog_1_vpn`，已有实例在跑 / single-instance mutex, another instance is running | 正常现象；要重启就先 `停止看门狗.cmd` / expected; stop the old one first |
 | 系统代理老是被改回去 | 别的软件（Clash Verge GUI、VPN 客户端）在抢 / another app fights over it | 关掉那个软件的"系统代理"开关 / disable system-proxy in that app |
 | 运行中开了 Clash Verge 界面，端口乱了 | 前端又起了一个内核 / the front-end spawned another core | 停看门狗 → 关界面 → 再启动 / stop, close the GUI, start again |
@@ -565,13 +587,21 @@ Get-Process verge-mihomo,core
 # 2) 中转可用 / relay works
 curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code}`n" https://proof.ovh.net/files/10Mb.dat
 
-# 3) 停止 / stop
-Start-Process 'D:\all\1-vpn\停止看门狗.cmd'
+# 3) 停止 / stop（-NoPause 给脚本用；双击 .cmd 时会停住窗口 / -NoPause for automation）
+powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\all\1-vpn\stop-watchdog.ps1' -NoPause -WaitSeconds 45
+$LASTEXITCODE   # 0 = 全部收干净 / fully clean
+
 # 4) 退出后必须全部为空 / everything must be empty afterwards
 (Get-Process verge-mihomo,core -ErrorAction SilentlyContinue | Measure-Object).Count   # 0
 Get-NetTCPConnection -State Listen -LocalPort 17890,17891,7897,9097,12440,12450 -ErrorAction SilentlyContinue
 (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings').ProxyEnable  # 0
 Get-ChildItem 'D:\all\1-vpn\state' | Select-Object Name   # 只应剩 clash_core.yaml / sakura_core_cfg.json
+
+# 5) 强杀回归测试 / hard-kill regression test（可选, 验证 Job Object 真的生效）
+Stop-Process -Id (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -match '[\\/]watchdog\.ps1"' -and $_.CommandLine -notmatch 'stop-watchdog' }).ProcessId -Force
+Start-Sleep 3
+(Get-Process verge-mihomo,core -ErrorAction SilentlyContinue | Measure-Object).Count   # 必须 0: 作业对象连带杀
+Get-NetTCPConnection -State Listen -LocalPort 17890,17891 -ErrorAction SilentlyContinue   # 必须为空: 没有幽灵端口
 ```
 
 测试用开关 / test switches（不会污染用户环境，自动退出 / auto-exits, does not disturb the user）:
@@ -608,8 +638,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
 One command that syncs the session-docs snapshot, commits and pushes; `-q` runs non-interactively and reports via exit code.
 
 **结构速查 / Structure**（`watchdog.ps1`）：
-- 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。
-- 关键函数：`Ensure-Side` / `Start-Side` / `Start-Core`、`Measure-Probe` / `Measure-Throughput`、`Update-Relay`（选边）、`Try-NodeSwitch`（切节点）、`Build-ClashCoreConfig`、`Invoke-SakuraCapture` / `Get-SakuraCoreConfig`、`Update-Health`（崩溃重启）、`Assert-SysProxy`、`Write-OwnerMarker` / `Read-OwnerMarker`、`Reload-ConfigIfChanged`、`Rotate-Logs`。
+- 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdJob`（作业对象 + 句柄不可继承）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。
+- 关键函数：`Ensure-Side` / `Start-Side` / `Start-Core`（启动后 `Add-JobMember` 纳入作业）、`Clear-StaleRelayPort`（启动前清残留/幽灵端口）、`Measure-Probe` / `Measure-Throughput`、`Update-Relay`（选边）、`Try-NodeSwitch`（切节点）、`Build-ClashCoreConfig`、`Invoke-SakuraCapture` / `Get-SakuraCoreConfig`、`Update-Health`（崩溃重启）、`Assert-SysProxy`、`Write-OwnerMarker` / `Read-OwnerMarker`、`Reload-ConfigIfChanged`、`Rotate-Logs`。
+- 停止侧：`stop-watchdog.ps1`（6 步 + 强杀兜底 + 代理还原 + 状态清理 + 汇总），`停止看门狗.cmd` 只是它的 ASCII 外壳。
 - 单实例互斥体 `Local\ProxyWatchdog_1_vpn`。
 
 **踩坑清单 / Pitfalls**（能省两小时 / saves you two hours）:
@@ -617,7 +648,8 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 2. `.ps1` 必须 UTF-8 **带 BOM**。 / `.ps1` must be UTF-8 **with BOM**.
 3. `.cmd` 里不要用 `timeout`（stdout 被重定向时报错），用 `ping -n 2 127.0.0.1 >nul`。 / Don't use `timeout` inside `.cmd`; use `ping`.
 4. C# 侧判断请求体用 `string.IsNullOrEmpty(body)`（PS 把 `$null` 变成 `""`）。 / Use `string.IsNullOrEmpty`.
-5. 判断"在不在跑"用 17890 监听或 `state\proxy.owned`，**不要**用进程名。 / Detect by port/marker, not process name.
+5. 判断"在不在跑"用**互斥体** `Local\ProxyWatchdog_1_vpn`（或 `state\proxy.owned`），**不要**用端口 17890，也**不要**用进程名（v3.2 前的幽灵端口会假阳性）。 / Detect via the mutex or the marker, not the port or process name.
+5b. 子进程会**继承父进程的套接字句柄**：给 `TcpListener` 开监听后必须 `WdJob.NoInherit(handle)`，否则父进程死后端口仍被占（"幽灵端口"），下次启动直接报端口被占用。内核启动后必须 `[WdJob]::Add(pid)`，否则看门狗一死内核变孤儿。 / Clear the inherit flag on listeners and put cores in the job object.
 6. SakuraCat 配置加密，不能直接 `-c config.json`；必须抢前端写的 `config.json.tmp`（15 ms 轮询）。 / Sakura config is encrypted; capture `config.json.tmp`.
 7. Clash 的 `clash-verge.yaml` 里没有 proxies；节点在 `profiles\<uid>.yaml`，`uid` 取自 `profiles.yaml` 的 `current`。 / Proxies live in `profiles\<uid>.yaml`.
 8. mihomo 要 `-d <配置目录>` 才能找到 geo 文件。 / mihomo needs `-d` for geo files.
@@ -746,6 +778,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.2 | **停止可靠性重做**：`停止看门狗.cmd` 改为 6 步脚本（进度 / 45s 优雅等待 / 按 PID 记录强杀 / 端口确认 / 代理还原 / 状态清理 / 汇总 + 停住窗口 + 退出码）；内核放进 **Job Object**（`KILL_ON_JOB_CLOSE`），关窗、任务管理器强杀、崩溃都会**连带杀死内核**，不再有孤儿；监听句柄设为**不可继承**，消灭"幽灵端口"（父进程死了端口仍被占）；关窗处理器升级为「立即杀内核 + 还原代理 + 清状态」；启动时自动清理上次残留内核/幽灵端口；"是否在运行"改用**互斥体**判断（`停止看门狗.cmd`、`恢复网络.cmd` 同步改）；停止脚本跳过自身祖先进程链，绝不误杀调用者终端 |
 | v3.1 | 新增**出口 IP / 国别探测**（`config.geo`）：状态行显示出口 IP 与国别、日志记录、可选阻止切到国内出口；新增第 16 章说明「国内站点」判定与处置 |
 | v3 | 中英双语手册；core 模式（不起前端）；SOCKS5 中转；偏好侧策略（奶云优先）；自适应慢阈值；探测式代理还原；崩溃自愈与所有权标记；日志轮转；`恢复网络.cmd` |
 | v2 | 双内核管理、延迟/吞吐双层测量、节点轮换、系统代理守护 |
@@ -753,4 +786,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-27 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.2*

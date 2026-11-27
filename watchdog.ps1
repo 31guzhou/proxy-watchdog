@@ -88,7 +88,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.2 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -131,6 +131,7 @@ public static class WdRelay
     {
         _listener = new TcpListener(IPAddress.Loopback, listenPort);
         _listener.Start();
+        WdJob.NoInherit(_listener.Server.Handle);   // 监听句柄不可被子进程继承, 否则子进程存活会留下"幽灵端口"
         _running = true;
         Thread t = new Thread(AcceptLoop);
         t.IsBackground = true;
@@ -144,6 +145,7 @@ public static class WdRelay
             try
             {
                 TcpClient c = _listener.AcceptTcpClient();
+                WdJob.NoInherit(c.Client.Handle);
                 int id = Interlocked.Increment(ref _seq);
                 _live[id] = c;
                 Thread p = new Thread(delegate() { Pipe(id, c); });
@@ -229,6 +231,7 @@ public static class WdSocks
     {
         _listener = new TcpListener(IPAddress.Loopback, listenPort);
         _listener.Start();
+        WdJob.NoInherit(_listener.Server.Handle);   // 同上: 防止子进程继承监听句柄
         _running = true;
         Thread t = new Thread(Loop);
         t.IsBackground = true;
@@ -242,6 +245,7 @@ public static class WdSocks
             try
             {
                 TcpClient c = _listener.AcceptTcpClient();
+                WdJob.NoInherit(c.Client.Handle);
                 Thread th = new Thread(delegate() { Handle(c); });
                 th.IsBackground = true;
                 th.Start();
@@ -629,11 +633,167 @@ public static class WdNet
     }
 }
 
+// ---------------------------------------------------------------------------
+// 进程守护: Job Object (KILL_ON_JOB_CLOSE)
+//   把内核进程放进作业对象, 本进程无论怎么死(关窗/强杀/崩溃), 内核都会被系统连带杀死,
+//   不会留下"孤儿内核 + 幽灵端口"。同时提供句柄不可继承的辅助方法。
+// ---------------------------------------------------------------------------
+public static class WdJob
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct IO_COUNTERS
+    {
+        public ulong ReadOperationCount;
+        public ulong WriteOperationCount;
+        public ulong OtherOperationCount;
+        public ulong ReadTransferCount;
+        public ulong WriteTransferCount;
+        public ulong OtherTransferCount;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_BASIC_LIMIT_INFORMATION
+    {
+        public long PerProcessUserTimeLimit;
+        public long PerJobUserTimeLimit;
+        public uint LimitFlags;
+        public UIntPtr MinimumWorkingSetSize;
+        public UIntPtr MaximumWorkingSetSize;
+        public uint ActiveProcessLimit;
+        public UIntPtr Affinity;
+        public uint PriorityClass;
+        public uint SchedulingClass;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+    {
+        public JOBOBJECT_BASIC_LIMIT_INFORMATION BasicLimitInformation;
+        public IO_COUNTERS IoInfo;
+        public UIntPtr ProcessMemoryLimit;
+        public UIntPtr JobMemoryLimit;
+        public UIntPtr PeakProcessMemoryUsed;
+        public UIntPtr PeakJobMemoryUsed;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern IntPtr CreateJobObject(IntPtr lpJobAttributes, string lpName);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetInformationJobObject(IntPtr hJob, int infoClass, IntPtr lpInfo, uint cbInfoLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool AssignProcessToJobObject(IntPtr hJob, IntPtr hProcess);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool TerminateJobObject(IntPtr hJob, uint uExitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr hObject);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool SetHandleInformation(IntPtr hObject, uint dwMask, uint dwFlags);
+
+    const int JobObjectExtendedLimitInformation = 9;
+    const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
+    const uint PROCESS_TERMINATE = 0x0001;
+    const uint PROCESS_SET_QUOTA = 0x0100;
+    const uint HANDLE_FLAG_INHERIT = 0x0001;
+
+    static IntPtr _job = IntPtr.Zero;
+    static readonly object _sync = new object();
+
+    public static bool Created { get { return _job != IntPtr.Zero; } }
+    public static int Assigned;
+
+    // 创建作业对象(已存在的作业不重复创建)。成功后本进程退出 -> 作业内进程全部被杀。
+    public static bool Create()
+    {
+        lock (_sync)
+        {
+            if (_job != IntPtr.Zero) return true;
+            IntPtr h = CreateJobObject(IntPtr.Zero, null);
+            if (h == IntPtr.Zero) return false;
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION info = new JOBOBJECT_EXTENDED_LIMIT_INFORMATION();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            int len = Marshal.SizeOf(typeof(JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
+            IntPtr p = Marshal.AllocHGlobal(len);
+            try
+            {
+                Marshal.StructureToPtr(info, p, false);
+                if (!SetInformationJobObject(h, JobObjectExtendedLimitInformation, p, (uint)len))
+                {
+                    CloseHandle(h);
+                    return false;
+                }
+            }
+            catch
+            {
+                try { CloseHandle(h); } catch { }
+                return false;
+            }
+            finally { Marshal.FreeHGlobal(p); }
+            _job = h;
+            return true;
+        }
+    }
+
+    // 把进程加入作业对象
+    public static bool Add(int pid)
+    {
+        lock (_sync)
+        {
+            if (_job == IntPtr.Zero || pid <= 0) return false;
+            IntPtr hp = IntPtr.Zero;
+            try
+            {
+                hp = OpenProcess(PROCESS_TERMINATE | PROCESS_SET_QUOTA, false, pid);
+                if (hp == IntPtr.Zero) return false;
+                if (!AssignProcessToJobObject(_job, hp)) return false;
+                Assigned++;
+                return true;
+            }
+            catch { return false; }
+            finally { try { if (hp != IntPtr.Zero) CloseHandle(hp); } catch { } }
+        }
+    }
+
+    // 立刻杀死作业内所有进程(毫秒级, 用于关窗/注销/关机)
+    public static bool Kill()
+    {
+        lock (_sync)
+        {
+            try { return _job != IntPtr.Zero && TerminateJobObject(_job, 1); }
+            catch { return false; }
+        }
+    }
+
+    public static void Close()
+    {
+        lock (_sync)
+        {
+            try { if (_job != IntPtr.Zero) CloseHandle(_job); } catch { }
+            _job = IntPtr.Zero;
+        }
+    }
+
+    // 清除句柄的"可继承"标志: 子进程不会再继承该套接字, 避免父进程死后端口仍被占用
+    public static void NoInherit(IntPtr h)
+    {
+        try { if (h != IntPtr.Zero) SetHandleInformation(h, HANDLE_FLAG_INHERIT, 0); }
+        catch { }
+    }
+}
+
 public static class WdCleanup
 {
     const string RegPath = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
     public static volatile bool Requested;
     public static volatile bool TookOver;
+    public static string[] ExtraFiles;      // 额外需要清理的状态文件(标记/STOP), 由脚本侧赋值
     static string _pidFile;
     static string _backupFile;
     static int _relayPort;
@@ -664,18 +824,61 @@ public static class WdCleanup
         SetConsoleCtrlHandler(_keep, true);
     }
 
+    // 按 pid 记录快速强杀(关窗/强杀兜底, 不等待)
+    static void KillRecorded()
+    {
+        try
+        {
+            if (string.IsNullOrEmpty(_pidFile) || !File.Exists(_pidFile)) return;
+            foreach (string line in File.ReadAllLines(_pidFile))
+            {
+                string[] p = line.Split('\t');
+                int pid;
+                if (p.Length >= 2 && int.TryParse(p[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out pid))
+                {
+                    try
+                    {
+                        Process pr = Process.GetProcessById(pid);
+                        if (!pr.HasExited && PathOk(pr, p[1])) pr.Kill();
+                    }
+                    catch { }
+                }
+            }
+        }
+        catch { }
+    }
+
+    // 删除状态文件(pid/备份/标记/STOP), 避免下次启动误判为"异常退出"
+    static void DropStateFiles()
+    {
+        List<string> fs = new List<string>();
+        if (!string.IsNullOrEmpty(_pidFile)) fs.Add(_pidFile);
+        if (!string.IsNullOrEmpty(_backupFile)) fs.Add(_backupFile);
+        if (ExtraFiles != null) foreach (string f in ExtraFiles) if (!string.IsNullOrEmpty(f)) fs.Add(f);
+        foreach (string f in fs)
+        {
+            try { if (File.Exists(f)) File.Delete(f); } catch { }
+        }
+    }
+
+    // 关窗口(2) / 注销(5) / 关机(6): 系统只给几秒, 全部走毫秒级收尾
     static bool OnCtrl(int t)
     {
         Requested = true;
         if (t == 2 || t == 5 || t == 6)
         {
-            // 紧急退出(关窗口/注销/关机): 只做毫秒级处理, 不等进程
+            // 1) 先杀内核: 作业对象一次性终止 + 按 PID 记录补刀(双保险)
+            try { WdJob.Kill(); } catch { }
+            try { KillRecorded(); } catch { }
+            // 2) 还原系统代理(避免重启后指向死端口)
             try
             {
-                if (t == 5 || t == 6) Restore(_backupFile, _relayPort, true, true);   // 关机/注销: 直接关闭系统代理, 避免重启后指向死端口
+                if (t == 5 || t == 6) Restore(_backupFile, _relayPort, true, true);   // 关机/注销: 直接关闭系统代理
                 else Restore(_backupFile, _relayPort, true, false);                  // 关窗口: 按备份还原(探测端口存活)
             }
             catch { }
+            // 3) 清状态文件
+            try { DropStateFiles(); } catch { }
         }
         return true;
     }
@@ -1022,7 +1225,13 @@ Write-Log ("配置: 中转={0} 间隔={1}s 探测={2} 吞吐每{3}s/{4}KB 低速
 
 # ---------- 退出钩子 ----------
 try { [WdCleanup]::Init($script:PidFile, $script:BackupFile, $script:RelayPort) } catch { }
-try { [WdCleanup]::InstallHandler(); Write-Log '已注册退出钩子(关窗/注销/关机只做毫秒级代理还原)' 'INFO' } catch { Write-Log ('退出钩子注册失败: ' + $_.Exception.Message) 'WARN' }
+try { [WdCleanup]::ExtraFiles = @($script:MarkerFile, $script:StopFile) } catch { }
+# 作业对象: 本进程无论怎么死(关窗/强杀/崩溃), 内核都会被系统连带终止, 不留孤儿
+try {
+    if ([WdJob]::Create()) { Write-Log '已创建作业对象(内核随看门狗退出而终止)' 'INFO' }
+    else { Write-Log '作业对象创建失败(改为 PID 记录强杀兜底)' 'WARN' }
+} catch { Write-Log ('作业对象初始化失败: ' + $_.Exception.Message) 'WARN' }
+try { [WdCleanup]::InstallHandler(); Write-Log '已注册退出钩子(关窗/注销/关机: 立即杀内核 + 还原代理 + 清状态)' 'INFO' } catch { Write-Log ('退出钩子注册失败: ' + $_.Exception.Message) 'WARN' }
 try {
     $null = [Console]::add_CancelKeyPress({
         param($sender, $e)
@@ -1057,6 +1266,64 @@ function Stop-Tree {
     param([int]$ProcId)
     if ($ProcId -le 0) { return }
     try { & taskkill.exe /PID $ProcId /T /F 2>&1 | Out-Null } catch { }
+}
+
+# 把刚启动的内核放进作业对象(看门狗一死, 内核被系统连带杀死)
+function Add-JobMember {
+    param($Proc, [string]$Tag)
+    try {
+        if ($null -eq $Proc) { return }
+        $id = [int]$Proc.Id
+        if ($id -le 0) { return }
+        if ([WdJob]::Add($id)) { Write-Log "内核已纳入作业对象: $Tag (PID $id)" 'INFO' }
+        else { Write-Log "内核未能纳入作业对象: $Tag (PID $id)，将按 PID 记录兜底强杀" 'WARN' }
+    } catch { }
+}
+
+# 启动前清理上次残留(孤儿内核/幽灵端口), 避免"中转口已被占用"直接退出
+function Clear-StaleRelayPort {
+    param([int]$Port)
+    if (-not (Test-ListenPort $Port)) { return $true }
+    Write-Log ("中转口 {0} 已被占用，检查是否上次残留..." -f $Port) 'WARN'
+    $root = [string]$script:Root
+    $killed = 0
+    # 1) 按命令行特征找上次残留的代理内核(命令行里带本项目路径)
+    try {
+        foreach ($pr in @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+            if ($pr.Name -notmatch '^(verge-mihomo|core|clash-verge|com\.sakuracat\.app)\.exe$') { continue }
+            $cl = [string]$pr.CommandLine
+            if ($cl -and $cl.IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                Write-Log ("清理上次残留内核: {0} (PID {1})" -f $pr.Name, $pr.ProcessId) 'WARN'
+                Stop-Tree ([int]$pr.ProcessId)
+                $killed++
+            }
+        }
+    } catch { }
+    # 2) 按 state\pids.txt 补刀
+    try {
+        if (Test-Path $script:PidFile) {
+            foreach ($line in [System.IO.File]::ReadAllLines($script:PidFile)) {
+                $parts = $line -split "`t"
+                if ($parts.Count -ge 2 -and $parts[0] -match '^\d+$') {
+                    Write-Log ("按 PID 记录清理残留: {0} ({1})" -f $parts[1], $parts[0]) 'WARN'
+                    Stop-Tree ([int]$parts[0])
+                    $killed++
+                }
+            }
+        }
+    } catch { }
+    # 3) 等端口释放
+    for ($i = 0; $i -lt 24; $i++) {
+        if (-not (Test-ListenPort $Port)) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    $free = -not (Test-ListenPort $Port)
+    if ($free) {
+        if ($killed -gt 0) { Write-Log ("中转口 {0} 已释放(清理 {1} 个残留进程)" -f $Port, $killed) 'EVT' }
+        return $true
+    }
+    Write-Log ("中转口 {0} 仍被占用，无法启动" -f $Port) 'ERROR'
+    return $false
 }
 
 function Invoke-WdApi {
@@ -1614,15 +1881,16 @@ function Start-Core {
     param([string]$Sk, [switch]$NoWait)
     $s = $script:Sides[$Sk]
     $s.Ready = $false
+    $newProc = $null
     if ($Sk -eq 'clash') {
         if (-not $script:ClashCoreSecret) { $script:ClashCoreSecret = New-RandomSecret }
         if (-not (Build-ClashCoreConfig)) { return $false }
         $workdir = Split-Path -Parent ([string]$script:Cfg.clash.clash_yaml)
         try {
-            Start-Process -FilePath $s.CoreExe -ArgumentList @('-d', $workdir, '-f', $script:ClashCoreCfgFile) `
+            $newProc = Start-Process -FilePath $s.CoreExe -ArgumentList @('-d', $workdir, '-f', $script:ClashCoreCfgFile) `
                 -WorkingDirectory (Split-Path -Parent $s.CoreExe) -WindowStyle Hidden `
                 -RedirectStandardOutput (Join-Path $script:CoreLogDir 'core_clash.out.log') `
-                -RedirectStandardError (Join-Path $script:CoreLogDir 'core_clash.err.log') | Out-Null
+                -RedirectStandardError (Join-Path $script:CoreLogDir 'core_clash.err.log') -PassThru
             Write-Log '正在启动 Clash Verge 内核（无界面）...' 'EVT'
         } catch {
             Write-Log ("启动 Clash 内核失败: " + $_.Exception.Message) 'ERROR'
@@ -1632,16 +1900,17 @@ function Start-Core {
         if (-not (Get-SakuraCoreConfig)) { return $false }
         $workdir = Split-Path -Parent $s.CoreExe
         try {
-            Start-Process -FilePath $s.CoreExe -ArgumentList @('run', '-c', $script:SakuraCoreCfgFile) `
+            $newProc = Start-Process -FilePath $s.CoreExe -ArgumentList @('run', '-c', $script:SakuraCoreCfgFile) `
                 -WorkingDirectory $workdir -WindowStyle Hidden `
                 -RedirectStandardOutput (Join-Path $script:CoreLogDir 'core_sakura.out.log') `
-                -RedirectStandardError (Join-Path $script:CoreLogDir 'core_sakura.err.log') | Out-Null
+                -RedirectStandardError (Join-Path $script:CoreLogDir 'core_sakura.err.log') -PassThru
             Write-Log '正在启动 SakuraCat 内核（无界面）...' 'EVT'
         } catch {
             Write-Log ("启动 SakuraCat 内核失败: " + $_.Exception.Message) 'ERROR'
             return $false
         }
     }
+    if ($newProc) { Add-JobMember $newProc $Sk }
     $s.LastLaunch = Get-Date
     $s.LaunchedByUs = $true
     if ($NoWait) {
@@ -1661,7 +1930,8 @@ function Start-SideGui {
         Set-NewClashSecret | Out-Null
     }
     try {
-        Start-Process -FilePath $s.Exe -WorkingDirectory (Split-Path -Parent $s.Exe) -WindowStyle Hidden | Out-Null
+        $newProc = Start-Process -FilePath $s.Exe -WorkingDirectory (Split-Path -Parent $s.Exe) -WindowStyle Hidden -PassThru
+        if ($newProc) { Add-JobMember $newProc $Sk }
         $s.LastLaunch = Get-Date
         $s.LaunchedByUs = $true
         Write-Log "正在启动 $($s.Name)(前端模式) ..." 'EVT'
@@ -2250,8 +2520,8 @@ try {
     # 3) 备份 verge.yaml(仅前端模式会改它)
     if ($script:LaunchMode -eq 'gui') { Backup-VergeYaml }
 
-    # 4) 中转口预检
-    if (Test-ListenPort $script:RelayPort) {
+    # 4) 中转口预检(上次残留的孤儿内核/幽灵端口自动清理)
+    if (-not (Clear-StaleRelayPort $script:RelayPort)) {
         throw "中转口 $($script:RelayPort) 已被其他程序占用，请修改 config.json 的 relay_port"
     }
 
@@ -2469,6 +2739,8 @@ try {
     try { Restore-VergeYaml } catch { }
     try { Restore-ClashSecret } catch { }
     try { Remove-StateFiles } catch { }
+    try { [WdJob]::Kill() } catch { }      # 兜底: 作业内若还有漏网进程, 一并终止
+    try { [WdJob]::Close() } catch { }
     Write-Log '================ 看门狗已退出 ================' 'STOP'
     try { $script:Mutex.ReleaseMutex() } catch { }
     try { $script:Mutex.Dispose() } catch { }

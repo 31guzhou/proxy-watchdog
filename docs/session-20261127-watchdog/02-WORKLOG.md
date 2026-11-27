@@ -196,3 +196,48 @@
   输出 `出口 clash: 135.136.140.5 / JP 日本`、`出口 sakura: 155.254.124.196 / TW 台湾`，退出清理正常
 - 踩坑：编辑工具会丢掉 `.ps1` 的 BOM，每次改完必须重写 BOM 再 `ParseFile` 校验（本轮又踩一次）
 - 副作用：测试实例重启过 Clash 内核，真实看门狗已在 01:12 自动接管恢复，系统代理仍指向 17890
+
+---
+
+## 2026-11-28 01:28–01:50 · v3.2 停止可靠性重做（用户报告"停止没反应"）
+
+### 事故复盘（实测证据）
+- 01:26:46 看门狗日志戛然而止，**没有** `finally` 的"退出清理完成" → 进程被外部终止（关窗口）
+- 遗留：`verge-mihomo`(22176)、`core.exe`(19672) 成孤儿；`17890/17891` 仍 LISTENING
+  但归属 PID 4896 已不存在 → **幽灵端口**（内核继承了监听句柄）
+- 系统代理已被 Ctrl 处理器还原（`ProxyEnable=0`），但 state 里 `pids.txt/proxy.owned/STOP` 残留
+- 后果：再启动会走到 `if (Test-ListenPort 17890) { throw }` → **直接起不来**
+- 已验证：杀掉两个孤儿内核后 17890/17891 立刻释放 → 坐实"子进程继承监听句柄"是根因
+- 停止脚本本身：只写 `state\STOP`、从不主动杀进程、结尾无 `pause` → 窗口一闪就关 = "没反应"
+
+### 实现（v3.2）
+1. **Job Object**（`WdJob`）：`CreateJobObject` + `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`；
+   `Start-Core` / `Start-SideGui` 用 `-PassThru` 取 PID → `Add-JobMember` 纳入作业。
+   看门狗任何死法（关窗/任务管理器/崩溃）→ 内核被系统连带杀死
+2. **句柄不可继承**：`WdJob.NoInherit` 清 `HANDLE_FLAG_INHERIT`，用于 `WdRelay` / `WdSocks` 的
+   监听套接字和每个已接受连接 → 幽灵端口从根上消灭
+3. **关窗处理器**（`OnCtrl` t=2/5/6）：`WdJob.Kill()` → `KillRecorded()`（按 pids.txt）→ 还原代理
+   → `DropStateFiles()`（pid/备份/标记/STOP）；仍然毫秒级
+4. **启动自检** `Clear-StaleRelayPort`：中转口被占时按"命令行含本项目路径 + 进程名"清残留，再按 pids.txt 补刀，
+   最多等 6 秒；清不掉才报错（错误信息说明是"别的程序"）
+5. **停止脚本重做**：`stop-watchdog.ps1`（UTF-8 BOM）+ `停止看门狗.cmd`（纯 ASCII 外壳）
+   - 6 步：互斥体判活 → 写 STOP 并倒计时等待 → 强杀兜底 → 端口确认 → 代理还原（有备份按备份、死端口则关闭）
+     → 清 state → 汇总 + `pause`；退出码 0=干净、1=未完全干净
+   - 安全：遍历**自身祖先进程链**并跳过；只认 `verge-mihomo|core|clash-verge|com.sakuracat.app`
+     且命令行含本项目路径；watchdog 只认 `-File ...\watchdog.ps1`（明确排除 `stop-watchdog.ps1`）
+   - 日志：`logs\stop_YYYYMMDD.log`
+6. `恢复网络.ps1` 的 `Get-WatchdogRunning` 改用互斥体（不再被幽灵端口骗）
+7. README：§4 重写、§9 文件表、§12 故障排查、§13.3 验证流程（含强杀回归测试）、§13.4 结构/踩坑、变更记录 v3.2
+
+### 演练结果（全部实测通过）
+| 场景 | 结果 |
+|---|---|
+| Job Object 单元测试 | `TerminateJobObject` 立即杀死子进程；持有点进程退出后子进程也被杀（KILL_ON_JOB_CLOSE 生效）|
+| 正常启动 | 作业对象创建、两个内核均"纳入作业对象"、出口 JP |
+| 停止脚本（优雅） | 5 秒收到 STOP、4 秒清理完、总计 8.4 秒、退出码 0、无残留 |
+| **任务管理器强杀** | 内核 0 残留、**端口立即释放（无幽灵端口）**；代理仍指向死 17890 → 停止脚本自动还原 |
+| **关窗口（WM_CLOSE）** | 内核全灭、代理还原为 0、state 只剩两个缓存、端口全释放（= 原始事故场景已修复）|
+| 端口被外部程序占用 | 明确报错"已被其他程序占用"、7 秒后干净退出、不误杀 |
+| 已踩坑 | 停止脚本初版用 `watchdog\.ps1` 模糊匹配 + 无祖先保护 → **误杀了调用它的工具 shell**；已修 |
+
+当前状态：v3.2 正在运行（PID 16664，出口 135.136.140.5 / JP）。

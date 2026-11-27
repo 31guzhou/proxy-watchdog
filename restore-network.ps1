@@ -93,8 +93,20 @@ function Test-WinInet {
 }
 
 function Get-WatchdogRunning {
-    # 看门狗运行时必定在 17890 上有监听，用它判断最可靠
-    return (Test-LocalPort 17890)
+    # 用互斥体判断: 端口探测会被"幽灵端口"(子进程继承了监听句柄)骗到, 互斥体不会
+    $m = $null
+    try {
+        $m = New-Object System.Threading.Mutex($false, 'Local\ProxyWatchdog_1_vpn')
+        $got = $false
+        try { $got = $m.WaitOne(0) }
+        catch [System.Threading.AbandonedMutexException] { $got = $true }
+        if ($got) { try { $m.ReleaseMutex() } catch { }; return $false }
+        return $true
+    } catch {
+        return (Test-LocalPort 17890)
+    } finally {
+        if ($m) { try { $m.Dispose() } catch { } }
+    }
 }
 
 # ============ 主流程 ============

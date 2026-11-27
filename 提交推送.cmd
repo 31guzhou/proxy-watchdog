@@ -16,8 +16,9 @@ echo ============================================================
 rem ---- 1) relay check -------------------------------------------------
 netstat -ano | findstr /i /c:"127.0.0.1:17890" | findstr /i "LISTENING" >nul
 if errorlevel 1 (
+    set "PROXY_DOWN=1"
     echo [WARN] Watchdog relay 127.0.0.1:17890 is NOT listening.
-    echo        GitHub push will most likely fail. Start the watchdog first.
+    echo        Will try a DIRECT push instead ^(scoped git proxy bypassed^).
 ) else (
     echo [INFO] Watchdog relay 17890 is up - GitHub traffic uses it automatically.
 )
@@ -47,19 +48,28 @@ echo [INFO] committing: %MSG%
 if errorlevel 1 goto fail
 
 :push
-rem ---- 5) push (retry once through the relay explicitly) --------------
+rem ---- 5) push (relay first, direct fallback) -------------------------
 echo [INFO] pushing to origin/main ...
+if defined PROXY_DOWN goto push_direct
 "%GIT%" push
-if errorlevel 1 (
-    echo [WARN] push failed once, retrying with the relay forced ...
-    "%GIT%" -c http.proxy=%WD_URL% -c https.proxy=%WD_URL% push
-    if errorlevel 1 (
-        echo.
-        echo [ERROR] push failed. Check: 1^) watchdog running  2^) network
-        goto fail
-    )
-)
+if not errorlevel 1 goto push_ok
+echo [WARN] push failed, retrying through the relay explicitly ...
+"%GIT%" -c http.proxy=%WD_URL% -c https.proxy=%WD_URL% push
+if not errorlevel 1 goto push_ok
+echo [WARN] relay retry failed, trying direct ...
+"%GIT%" -c "http.https://github.com/.proxy=" -c "http.https://api.github.com/.proxy=" push
+if errorlevel 1 goto fail
+goto push_ok
 
+:push_direct
+echo [INFO] watchdog is down - pushing directly (scoped git proxy bypassed) ...
+"%GIT%" -c "http.https://github.com/.proxy=" -c "http.https://api.github.com/.proxy=" push
+if not errorlevel 1 goto push_ok
+echo [WARN] direct push failed, retrying through the relay ...
+"%GIT%" -c http.proxy=%WD_URL% -c https.proxy=%WD_URL% push
+if errorlevel 1 goto fail
+
+:push_ok
 echo.
 echo [OK] pushed.
 echo.

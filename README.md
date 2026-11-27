@@ -1,4 +1,4 @@
-﻿# Proxy Watchdog v3.2 · 代理看门狗 v3.2
+# Proxy Watchdog v3.2 · 代理看门狗 v3.2
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -266,15 +266,15 @@ Notes:
 
 **中文**：改完代码或文档，双击 **`提交推送.cmd`** 即可（或带说明：`提交推送.cmd "fix: 说明"`）。它会依次：
 
-1. 检查 17890 是否在监听（没开会警告）；
+1. 检查 17890 是否在监听（没开就警告，并改为**直连推送**，不会被 scoped git 代理卡住）；
 2. 把 `D:\exper\_session_20261127_watchdog\*.md` 同步到 `docs\session-20261127-watchdog\`（目录不存在就跳过）；
 3. `git add -A`；没有改动就跳过提交；
 4. 用给定说明提交（不传则用 `update: 日期 时间`）；
-5. `git push`，失败时自动**强制走中转**再试一次，仍失败会打印排查提示。
+5. `git push`；失败时依次重试「强制走中转」→「直连（绕过 scoped 代理）」，全失败才报错。
 
 给 agent 用的非交互模式：`cmd /c 提交推送.cmd "msg" -q`（`-q` 表示不暂停，退出码 0/1）。
 
-**English**: after changing code or docs, just double-click **`提交推送.cmd`** (or `提交推送.cmd "message"`). It: checks that 17890 is listening → syncs the session docs snapshot into `docs\session-20261127-watchdog\` (skipped when absent) → `git add -A` → commits (auto message `update: <date> <time>` when omitted) → `git push`, retrying once with the relay forced. Non-interactive for agents: `cmd /c 提交推送.cmd "msg" -q` (no pause; exit code 0/1).
+**English**: after changing code or docs, just double-click **`提交推送.cmd`** (or `提交推送.cmd "message"`). It: checks that 17890 is listening (if not, it warns and switches to a **direct push**, so the scoped git proxy never blocks you) → syncs the session docs snapshot into `docs\session-20261127-watchdog\` (skipped when absent) → `git add -A` → commits (auto message `update: <date> <time>` when omitted) → `git push`, retrying through the relay and then directly. Non-interactive for agents: `cmd /c 提交推送.cmd "msg" -q` (no pause; exit code 0/1).
 
 ---
 
@@ -634,7 +634,7 @@ Get-Content 'D:\all\1-vpn\停止看门狗.cmd' -Encoding Byte | Where-Object { $
 powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
 ```
 
-改完之后的提交 / committing the result：`cmd /c 提交推送.cmd "msg" -q` —— 自动同步会话文档快照 → `git add -A` → 提交 → 推送（失败会强制走 17890 重试一次），`-q` 表示不暂停、用退出码 0/1 汇报。
+改完之后的提交 / committing the result：`cmd /c 提交推送.cmd "msg" -q` —— 自动同步会话文档快照 → `git add -A` → 提交 → 推送（先走 17890；失败依次重试"强制中转"→"直连"），`-q` 表示不暂停、用退出码 0/1 汇报。看门狗没开时也能直连推送。
 One command that syncs the session-docs snapshot, commits and pushes; `-q` runs non-interactively and reports via exit code.
 
 **结构速查 / Structure**（`watchdog.ps1`）：

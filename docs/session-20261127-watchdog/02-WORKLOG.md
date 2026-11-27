@@ -275,3 +275,40 @@
 
 ### 当前状态
 看门狗已退出、系统直连（CN 出口）、网络正常。需要代理时双击 `启动看门狗.cmd` 即可。
+---
+
+## 2026-11-28 01:48–01:56 · z.ai「检测到你所在的地区」复现与根治（v3.3）
+
+### 用户反馈
+看门狗运行中、状态行显示出口 135.136.140.5 JP，但打开 z.ai 仍弹「正在为你切换到中国站点（5 秒）」跳转 zchat.z.ai。
+
+### 排查（全部实测）
+| 步骤 | 结果 |
+|---|---|
+| z.ai 响应 | **307 → https://chat.z.ai/**（国际站把用户送到 chat.z.ai） |
+| chat.z.ai DNS | 8.141.102.38 / 39.96.197.62 / 8.147.111.141 / 59.110.167.228 → **阿里云杭州（CN）** |
+| 订阅规则 | RULE-SET,cn,DIRECT（第 160 行）、GEOIP,CN,DIRECT（163）在 MATCH,奶云 MilkCloud 之前 |
+| Clash 实时判定 | /connections 抓到 host=chat.z.ai  rule=RuleSet/cn  chains=DIRECT ← **决定性证据** |
+| 对照 | 同一时刻经 17890 访问 ip-api 得到 135.136.140.5 / JP，说明中转本身没问题 |
+| 前端 bundle | index-Ca_NluG1.js 里 A$=["REGION_MISMATCH",...]，会话恢复被拒后 p6(reason) → Rf.set({code}) → 弹「Switching you to our China site」，目标 G8="https://zchat.z.ai" |
+
+### 结论
+**代理没坏、浏览器也在走代理**（其它域名都走），只有 chat.z.ai 这个域名被订阅的 RULE-SET,cn 判成国内 → **直连** →
+服务器看到真实国内 IP → REGION_MISMATCH → 弹跳转对话框。属于"域名级分流误伤"，不是出口 IP 问题。
+
+### 实现（v3.3）
+- config.json → clash.prepend_rules（字符串数组）：构建内核配置时插入到 ules: 最前面，优先级最高
+- 写入前校验目标（代理组/节点名）在当前订阅里存在，不存在则 WARN 跳过，绝不让内核配置加载失败
+- 默认值：DOMAIN,chat.z.ai,奶云 MilkCloud、DOMAIN,z.ai,奶云 MilkCloud
+- README：第 8 章新增 prepend_rules 用法 + 第 16.2 节（z.ai 复现表、验证命令、硬刷新提醒）+ 变更记录 v3.3
+
+### 验证（重启后）
+- 日志：[01:52:54] [EVT] 已写入 2 条自定义前置规则(优先于订阅规则)
+- 生成的 state\clash_core.yaml：ules: 下前两行即为这两条
+- /connections：host=chat.z.ai rule=Domain/chat.z.ai chains=🇯🇵 日本 AnyTLS 04 < 奶云 MilkCloud（不再是 DIRECT）
+- 回归：google 302 / baidu 200 / github 200 / chat.z.ai 200，中转正常
+- 停止脚本本次也顺带复验：优雅退出 12 秒、退出码 0、零残留
+
+### 备注
+- zcode.z.ai 解析到 59.36.45.157（国内），同样被 RuleSet/cn 判直连；若该站也报地区不符，按同样方式加一条规则即可
+- 站点可能把上次的 REGION_MISMATCH 留在会话/本地存储，改完必须硬刷新（或开无痕窗口）

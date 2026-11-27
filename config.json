@@ -36,7 +36,11 @@
                   "api_base":  "http://127.0.0.1:9097",
                   "api_port":  9097,
                   "verge_yaml":  "C:\\Users\\admin\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\verge.yaml",
-                  "clash_yaml":  "C:\\Users\\admin\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\config.yaml"
+                  "clash_yaml":  "C:\\Users\\admin\\AppData\\Roaming\\io.github.clash-verge-rev.clash-verge-rev\\config.yaml",
+                  "prepend_rules":  [
+                                        "DOMAIN,chat.z.ai,奶云 MilkCloud",
+                                        "DOMAIN,z.ai,奶云 MilkCloud"
+                                    ]
               },
     "sakura":  {
                    "name":  "SakuraCat",

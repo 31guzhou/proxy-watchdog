@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.2 · 代理看门狗 v3.2
+﻿# Proxy Watchdog v3.3 · 代理看门狗 v3.3
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -386,6 +386,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `clash.proxy_port` / `clash.api_port` | 混合代理口 7897 / 控制口 9097 |
 | `clash.api_base` | `http://127.0.0.1:9097` |
 | `clash.verge_yaml` / `clash.clash_yaml` | Clash Verge 配置目录下的两个文件 / files under the Clash Verge config dir |
+| `clash.prepend_rules` | **自定义前置规则**（字符串数组），插到订阅 `rules:` 最前面，优先级最高 / extra rules prepended above the subscription's own rules |
 | `sakura.app_exe` | SakuraCat 前端（仅 gui 模式、仅抓配置 / gui mode and config capture only） |
 | `sakura.core_exe` | `core.exe`（sing-box）内核 / the sing-box core |
 | `sakura.proxy_port` / `sakura.api_port` | 混合口 12450 / API 12440（无认证 / no auth） |
@@ -393,6 +394,28 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 
 > ⚠️ 改路径/端口后必须重启看门狗。改完请用 `启动看门狗.cmd` 验证一次。
 > ⚠️ Changing paths or ports requires a restart. Verify with `启动看门狗.cmd` afterwards.
+
+#### `clash.prepend_rules` — 让某个域名强制走代理 / force a domain through the proxy
+
+订阅自带的规则里通常有 `RULE-SET,cn,DIRECT`、`GEOIP,CN,DIRECT`：**目标域名/目标 IP 判为中国就直连**。
+绝大多数时候这是对的（国内网站不该绕一圈），但少数「国外服务放在国内 CDN」的域名会被误伤 —— 直连 = 网站看到你的真实国内 IP（详见第 16 章）。
+
+`prepend_rules` 就是给这种情况留的钩子，写在 `rules:` 最前面：
+
+```json
+"clash": {
+    "prepend_rules": [
+        "DOMAIN,chat.z.ai,奶云 MilkCloud",
+        "DOMAIN,z.ai,奶云 MilkCloud"
+    ]
+}
+```
+
+- 语法就是 mihomo 规则：`DOMAIN,<域名>,<目标>`，`<目标>` 可以是代理组名（如 `奶云 MilkCloud`）、节点名、`DIRECT`、`REJECT`。
+- 目标若是代理组/节点，生成配置时会先校验它**在当前订阅里存在**；不存在就跳过并写 `WARN` 日志，不会把内核配置搞坏。
+- **改完要重启看门狗**（规则只在启动时生成）。
+
+Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,DIRECT`, i.e. "if the target is Chinese, connect directly". That is right for Chinese sites, but a few overseas services are hosted on Chinese CDNs and get caught — connecting directly means the site sees your real Chinese IP (see chapter 16). `prepend_rules` injects your own rules above all of them. Targets naming a proxy group are validated against the current subscription; a missing target is skipped with a warning instead of breaking the config. Restart the watchdog after editing.
 
 ---
 
@@ -755,15 +778,71 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 2. **硬刷新页面**（`Ctrl+Shift+R`）或关掉标签页重新打开 —— 这是最常见的实际原因；
 3. 仍不行就在浏览器里打开 `https://ip.sb` 核对：若浏览器看到的 IP ≠ 状态行出口 IP，说明浏览器没走代理
    （检查 Edge「设置 → 系统和性能 → 代理」是否跟随系统代理，或有没有装代理类扩展）；
-4. 换一个节点（奶云里挑日本/美国节点）后再刷新页面。
+4. 换一个节点（奶云里挑日本/美国节点）后再刷新页面；
+5. **出口是境外但仍然被判国内** → 看第 16.2 节：多半是该域名被订阅规则判成"直连"了。
+
+### 16.2 出口是境外却仍被判国内：域名被规则判成直连 / Overseas exit, still flagged
+
+2026-11-28 实测案例（`chat.z.ai`）：
+
+| 证据 | 结果 |
+|---|---|
+| `z.ai` 返回 | `307 → https://chat.z.ai/`（国际站会把域名跳到 chat.z.ai） |
+| `chat.z.ai` 解析 | `8.141.102.38 / 39.96.197.62 / 8.147.111.141 …` → **阿里云杭州（CN）** |
+| 订阅规则命中 | `/connections` 里看到 `host=chat.z.ai  rule=RuleSet/cn  chains=DIRECT` |
+| 后果 | 浏览器**直连**国内机器 → 服务器看到你真实国内 IP → 会话被 `REGION_MISMATCH` 拒绝 → 前端弹「正在为你切换到中国站点」(5 秒倒计时) |
+| 网页依据 | 前端 bundle 里 `A$=["REGION_MISMATCH",…]`，命中后弹 "Switching you to our China site"，目标 `zchat.z.ai` |
+
+**结论：这不是代理坏了，也不是浏览器没走代理**（其它域名都在走），而是这个域名被订阅里
+`RULE-SET,cn,DIRECT` 判成了国内 → 直连。修复用 `clash.prepend_rules`（见第 8 章）：
+
+```json
+"prepend_rules": ["DOMAIN,chat.z.ai,奶云 MilkCloud", "DOMAIN,z.ai,奶云 MilkCloud"]
+```
+
+重启看门狗后验证（`/connections` 应显示走节点而不是 DIRECT）：
+
+```powershell
+# 取当前内核密钥 / take the current core secret
+$sec = (Select-String 'D:\all\1-vpn\state\clash_core.yaml' -Pattern '^secret:' | ForEach-Object { ($_.Line -split ':\s*',2)[1] })
+$h = @{ Authorization = "Bearer $sec" }
+(Invoke-RestMethod 'http://127.0.0.1:9097/connections' -Headers $h).connections |
+    Where-Object { $_.metadata.host -like '*z.ai*' } |
+    Select-Object @{n='host';e={$_.metadata.host}}, rule, @{n='chain';e={$_.chains -join ' < '}}
+# 期望: host=chat.z.ai  rule=Domain  chain=🇯🇵 日本 AnyTLS 04 < 奶云 MilkCloud
+```
+
+改完记得**硬刷新**页面（站点会把上一次 `REGION_MISMATCH` 的判断留在会话/本地存储里，必要时用无痕窗口或先登出）。
+
+> 同类判断方法：任何"出口明明是境外但仍提示地区不符"的站，先查 `/connections` 里该域名的 `rule`/`chains`；
+> 出现 `chains=DIRECT` 就是被订阅规则判成直连了。
 
 **English**
+
+### 16.2 Overseas exit, yet still flagged as domestic
+
+Real case (`chat.z.ai`, 2026-11-28): `z.ai` answers `307 → https://chat.z.ai/`; `chat.z.ai` resolves to
+**Alibaba Cloud Hangzhou (CN)** addresses; the subscription's `RULE-SET,cn,DIRECT` matches the domain, so
+`/connections` shows `host=chat.z.ai rule=RuleSet/cn chains=DIRECT`. The browser therefore connects directly
+and the backend sees your real Chinese IP, rejects the session with `REGION_MISMATCH`, and the front-end shows
+the "Switching you to our China site" dialog. The proxy is not broken — that single domain is being routed
+directly by the rules. Fix it with `clash.prepend_rules` (chapter 8) and restart the watchdog; verify that
+`/connections` now shows a node instead of `DIRECT`. Hard-refresh the page afterwards (the site may cache the
+previous mismatch in session/local storage; an InPrivate window is the quickest way to be sure).
 
 Some sites (notably the international editions of Chinese products, e.g. z.ai) decide your region from your
 **exit IP** at page-load time and show "you are on the China site, redirecting…". The proxy can be up and you can
 still be classified as China, for three common reasons: (1) the node's exit IP is not where the provider claims;
 (2) HK/Macau/Taiwan IPs are mapped to "China" by some Chinese IP databases; (3) **the page was loaded before the
 proxy took effect** — SPAs decide once and never re-check, so hard-refresh after starting the watchdog.
+
+**What to do when you see the "China site" prompt** (same order as the Chinese list above):
+
+1. Check the exit IP at the end of the status line — it should be overseas (e.g. `JP`); `(国内)` means the node itself exits in China or in HK/Macau/Taiwan classified as China.
+2. **Hard-refresh the page** (`Ctrl+Shift+R`) or reopen the tab — by far the most common cause.
+3. Still flagged? Open `https://ip.sb` in the same browser: if the IP differs from the status line, the browser is not using the proxy (check Edge "System and performance → Proxy", or a proxy extension).
+4. Switch to another node (JP/US in 奶云) and reload.
+5. **Overseas exit but still flagged** → see 16.2: that domain is probably routed `DIRECT` by the subscription's China rules.
 
 Since v3.1 the watchdog probes each side's exit IP and country every `check_every_seconds` (or immediately when the
 node changes) and logs it plus appends it to the status line (`出口 135.136.140.5 JP`, with `(国内)` when classified
@@ -778,6 +857,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.3 | **自定义前置规则** `clash.prepend_rules`：把自定义规则插到订阅 `rules:` 最前面（优先级最高），用于修"域名被 `RULE-SET,cn,DIRECT` 判成直连导致网站看到真实国内 IP"这类问题；写入前会校验目标代理组是否存在，不存在则跳过并告警；默认已加 `DOMAIN,chat.z.ai` / `DOMAIN,z.ai` 走代理节点。新增第 16.2 节（z.ai `REGION_MISMATCH` 实测复盘） |
 | v3.2 | **停止可靠性重做**：`停止看门狗.cmd` 改为 6 步脚本（进度 / 45s 优雅等待 / 按 PID 记录强杀 / 端口确认 / 代理还原 / 状态清理 / 汇总 + 停住窗口 + 退出码）；内核放进 **Job Object**（`KILL_ON_JOB_CLOSE`），关窗、任务管理器强杀、崩溃都会**连带杀死内核**，不再有孤儿；监听句柄设为**不可继承**，消灭"幽灵端口"（父进程死了端口仍被占）；关窗处理器升级为「立即杀内核 + 还原代理 + 清状态」；启动时自动清理上次残留内核/幽灵端口；"是否在运行"改用**互斥体**判断（`停止看门狗.cmd`、`恢复网络.cmd` 同步改）；停止脚本跳过自身祖先进程链，绝不误杀调用者终端 |
 | v3.1 | 新增**出口 IP / 国别探测**（`config.geo`）：状态行显示出口 IP 与国别、日志记录、可选阻止切到国内出口；新增第 16 章说明「国内站点」判定与处置 |
 | v3 | 中英双语手册；core 模式（不起前端）；SOCKS5 中转；偏好侧策略（奶云优先）；自适应慢阈值；探测式代理还原；崩溃自愈与所有权标记；日志轮转；`恢复网络.cmd` |
@@ -786,4 +866,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.2*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.3*

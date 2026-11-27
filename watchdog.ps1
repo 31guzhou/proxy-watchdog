@@ -88,7 +88,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.2 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.3 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -1727,6 +1727,41 @@ function Build-ClashCoreConfig {
             $t = [regex]::Replace($t, '(?ms)^tun:\s*\r?\n(?:[ \t]+.*\r?\n?)+', "tun:`r`n  enable: false`r`n")
         } else {
             $t = "tun:`r`n  enable: false`r`n" + $t
+        }
+
+        # 自定义前置规则(优先级最高): 用于覆盖订阅里"把某域名判成直连"的规则
+        #   例: chat.z.ai 解析到国内 IP, 命中 RULE-SET,cn,DIRECT -> 直连 -> 网站看到真实国内 IP
+        #   写成 DOMAIN,chat.z.ai,<代理组> 就能强制走代理节点
+        $pre = @()
+        try { if ($script:Cfg.clash.PSObject.Properties['prepend_rules'] -and $script:Cfg.clash.prepend_rules) { $pre = @($script:Cfg.clash.prepend_rules) } } catch { }
+        if ($pre.Count -gt 0) {
+            $lines = @()
+            foreach ($r in $pre) {
+                $rule = ([string]$r).Trim()
+                if (-not $rule) { continue }
+                $parts = $rule -split ','
+                $target = ''
+                if ($parts.Count -ge 3) { $target = $parts[$parts.Count - 1].Trim() }
+                if ($target -and $target -notin @('DIRECT', 'REJECT', 'PASS')) {
+                    $pat1 = '(?m)name:\s*' + [regex]::Escape($target) + '\s*[,}]'
+                    $exists = [regex]::IsMatch($t, $pat1)
+                    if (-not $exists) {
+                        Write-Log ("前置规则已跳过(目标 '$target' 不在当前订阅里): $rule") 'WARN'
+                        continue
+                    }
+                }
+                $lines += ("    - '" + ($rule -replace "'", "''") + "'")
+            }
+            if ($lines.Count -gt 0) {
+                $mRules = [regex]::Match($t, '(?m)^rules:[ \t]*\r?\n')
+                if ($mRules.Success) {
+                    $block = ($lines -join "`r`n") + "`r`n"
+                    $t = $t.Insert($mRules.Index + $mRules.Length, $block)
+                    Write-Log ("已写入 {0} 条自定义前置规则(优先于订阅规则)" -f $lines.Count) 'EVT'
+                } else {
+                    Write-Log '订阅里没有 rules: 段，自定义前置规则未写入' 'WARN'
+                }
+            }
         }
 
         Write-FileAtomic $script:ClashCoreCfgFile $t

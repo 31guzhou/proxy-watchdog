@@ -89,7 +89,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.5 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.6 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -123,6 +123,9 @@ public static class WdRelay
     static volatile bool _running;
     static int _seq;
     static int _upFails;
+    static int _classPortA = -1;   // clash 侧端口
+    static int _classPortB = -1;   // sakura 侧端口
+    static long _cUp, _cDown, _sUp, _sDown;
     static readonly ConcurrentDictionary<int, TcpClient> _live = new ConcurrentDictionary<int, TcpClient>();
 
     public static void Configure(int backendPort) { _backendPort = backendPort; }
@@ -130,6 +133,28 @@ public static class WdRelay
     public static int LiveCount { get { return _live.Count; } }
     // 浏览器经中转到后端代理的连接失败次数: 这是"用户那里打不开网页"最直接的证据
     public static int UpstreamFails { get { return _upFails; } }
+
+    // 本机流量记账: 按后端分侧累计 上行(客户端->代理) / 下行(代理->客户端) 字节数.
+    // 记账点在搬运字节的地方, 所以统计的是"真的经过中转的字节", 不含直连流量.
+    public static void SetKnownPorts(int clashPort, int sakuraPort) { _classPortA = clashPort; _classPortB = sakuraPort; }
+    internal static int ClassOf(int port)
+    {
+        if (port == _classPortA) return 0;   // clash
+        if (port == _classPortB) return 1;   // sakura
+        return -1;
+    }
+    internal static void AddTraffic(int cls, bool upload, int n)
+    {
+        if (cls == 0) { if (upload) Interlocked.Add(ref _cUp, n); else Interlocked.Add(ref _cDown, n); }
+        else if (cls == 1) { if (upload) Interlocked.Add(ref _sUp, n); else Interlocked.Add(ref _sDown, n); }
+    }
+    public static string Stats()
+    {
+        return Interlocked.Read(ref _cUp).ToString(CultureInfo.InvariantCulture) + "|"
+             + Interlocked.Read(ref _cDown).ToString(CultureInfo.InvariantCulture) + "|"
+             + Interlocked.Read(ref _sUp).ToString(CultureInfo.InvariantCulture) + "|"
+             + Interlocked.Read(ref _sDown).ToString(CultureInfo.InvariantCulture);
+    }
 
     public static void Start(int listenPort)
     {
@@ -169,13 +194,15 @@ public static class WdRelay
         TcpClient up = null;
         try
         {
+            int upPort = _backendPort;
+            int cls = ClassOf(upPort);
             up = new TcpClient();
-            try { up.Connect(IPAddress.Loopback, _backendPort); }
+            try { up.Connect(IPAddress.Loopback, upPort); }
             catch { Interlocked.Increment(ref _upFails); throw; }
             NetworkStream a = client.GetStream();
             NetworkStream b = up.GetStream();
-            Thread t1 = new Thread(delegate() { CopyOneWay(a, b, up); });
-            Thread t2 = new Thread(delegate() { CopyOneWay(b, a, client); });
+            Thread t1 = new Thread(delegate() { CopyOneWay(a, b, up, cls, true); });
+            Thread t2 = new Thread(delegate() { CopyOneWay(b, a, client, cls, false); });
             t1.IsBackground = true; t2.IsBackground = true;
             t1.Start(); t2.Start();
             t1.Join(); t2.Join();
@@ -191,7 +218,7 @@ public static class WdRelay
     }
 
     // 单向搬运 + 半关闭: 一端 EOF 只关闭"发送方向", 让另一端把剩余数据传完
-    internal static void CopyOneWay(NetworkStream from, NetworkStream to, TcpClient toSide)
+    internal static void CopyOneWay(NetworkStream from, NetworkStream to, TcpClient toSide, int cls, bool upload)
     {
         byte[] buf = new byte[65536];
         try
@@ -202,6 +229,7 @@ public static class WdRelay
                 if (n <= 0) break;
                 to.Write(buf, 0, n);
                 to.Flush();
+                AddTraffic(cls, upload, n);
             }
         }
         catch { }
@@ -305,7 +333,9 @@ public static class WdSocks
             int port = (pb[0] << 8) | pb[1];
 
             up = new TcpClient();
-            up.Connect(IPAddress.Loopback, _backendPort);
+            int upPort = _backendPort;
+            up.Connect(IPAddress.Loopback, upPort);
+            int cls = WdRelay.ClassOf(upPort);
             NetworkStream us = up.GetStream();
             string creq = "CONNECT " + host + ":" + port.ToString(CultureInfo.InvariantCulture)
                         + " HTTP/1.1\r\nHost: " + host + ":" + port.ToString(CultureInfo.InvariantCulture)
@@ -334,8 +364,8 @@ public static class WdSocks
             s.Write(new byte[] { 5, 0, 0, 1, 0, 0, 0, 0, 0, 0 }, 0, 10);
             s.Flush();
 
-            Thread t1 = new Thread(delegate() { WdRelay.CopyOneWay(s, us, up); });
-            Thread t2 = new Thread(delegate() { WdRelay.CopyOneWay(us, s, c); });
+            Thread t1 = new Thread(delegate() { WdRelay.CopyOneWay(s, us, up, cls, true); });
+            Thread t2 = new Thread(delegate() { WdRelay.CopyOneWay(us, s, c, cls, false); });
             t1.IsBackground = true; t2.IsBackground = true;
             t1.Start(); t2.Start();
             t1.Join(); t2.Join();
@@ -1257,6 +1287,31 @@ if (-not (Test-Path $cfgPath)) { Write-Log "缺少配置文件: $cfgPath" 'ERROR
 try { $script:Cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json }
 catch { Write-Log ('config.json 解析失败: ' + $_.Exception.Message) 'ERROR'; exit 1 }
 
+# 路径里允许写 %APPDATA% / %USERPROFILE% 这类环境变量。
+# 这样 config.json 里不必出现本机用户名, 提交到仓库(脱敏)也不会暴露本机路径。
+function Expand-ConfigEnvPaths {
+    param($Obj)
+    if ($null -eq $Obj) { return }
+    if ($Obj -is [string]) { return }
+    if ($Obj -is [System.Collections.IList]) {
+        for ($i = 0; $i -lt $Obj.Count; $i++) {
+            $v = $Obj[$i]
+            if ($v -is [string]) {
+                if ($v -match '%[^%]+%') { $Obj[$i] = [Environment]::ExpandEnvironmentVariables($v) }
+            } else { Expand-ConfigEnvPaths $v }
+        }
+        return
+    }
+    if ($Obj -is [System.Management.Automation.PSCustomObject]) {
+        foreach ($p in $Obj.PSObject.Properties) {
+            if ($p.Value -is [string]) {
+                if ($p.Value -match '%[^%]+%') { $Obj.($p.Name) = [Environment]::ExpandEnvironmentVariables($p.Value) }
+            } elseif ($null -ne $p.Value) { Expand-ConfigEnvPaths $p.Value }
+        }
+    }
+}
+Expand-ConfigEnvPaths $script:Cfg
+
 $script:TestUrls       = @($script:Cfg.speed.urls)
 $script:TestUrlIdx     = 0
 $script:LastUrlRotate  = [datetime]::MinValue
@@ -1370,6 +1425,104 @@ function New-Side {
 $script:Sides = @{
     clash  = New-Side $script:Cfg.clash  'clash'
     sakura = New-Side $script:Cfg.sakura 'sakura'
+}
+
+# ---------- 本机流量记账 / local traffic accounting ----------
+# 目的: 回答"这台机器把多少流量压在了哪条线"。数据来自中转层实际搬运的字节数,
+#       不含直连流量, 也不等于机场账号的总用量(账号还含其它设备/其它程序)。
+# 落盘 state\traffic.json(已被 .gitignore 排除), 每 60 秒原子写一次, 强杀最多丢 1 分钟。
+try { [WdRelay]::SetKnownPorts($script:Sides.clash.ProxyPort, $script:Sides.sakura.ProxyPort) } catch { }
+$script:TrafficFile     = Join-Path $script:Root 'state\traffic.json'
+$script:TrafficSince    = (Get-Date -Format 'yyyy-MM-dd')
+$script:TrafficLast     = @{ cUp = [long]0; cDown = [long]0; sUp = [long]0; sDown = [long]0 }
+$script:TrafficDay      = @{ date = (Get-Date -Format 'yyyy-MM-dd'); cUp = [long]0; cDown = [long]0; sUp = [long]0; sDown = [long]0 }
+$script:TrafficTotal    = @{ cUp = [long]0; cDown = [long]0; sUp = [long]0; sDown = [long]0 }
+$script:LastTrafficSave = [datetime]::MinValue
+$script:TrafficKeys     = @('cUp', 'cDown', 'sUp', 'sDown')
+
+function Format-Bytes {
+    param([double]$Bytes)
+    if ($Bytes -lt 0) { return '--' }
+    if ($Bytes -lt 1024) { return ('{0:N0}B' -f $Bytes) }
+    if ($Bytes -lt 1048576) { return ('{0:N1}KB' -f ($Bytes / 1024)) }
+    if ($Bytes -lt 1073741824) { return ('{0:N1}MB' -f ($Bytes / 1048576)) }
+    return ('{0:N2}GB' -f ($Bytes / 1073741824))
+}
+
+function Get-TrafficSession {
+    $s = ''
+    try { $s = [WdRelay]::Stats() } catch { }
+    if (-not $s) { return @{ cUp = 0; cDown = 0; sUp = 0; sDown = 0 } }
+    $p = $s.Split('|')
+    return @{ cUp = [long]$p[0]; cDown = [long]$p[1]; sUp = [long]$p[2]; sDown = [long]$p[3] }
+}
+
+function Read-TrafficStore {
+    if (-not (Test-Path $script:TrafficFile)) { return }
+    try {
+        $o = Get-Content $script:TrafficFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($o.since) { $script:TrafficSince = [string]$o.since }
+        if ($o.day) {
+            $script:TrafficDay = @{ date = [string]$o.day.date
+                cUp = [long]$o.day.clash_up; cDown = [long]$o.day.clash_down
+                sUp = [long]$o.day.sakura_up; sDown = [long]$o.day.sakura_down }
+        }
+        if ($o.total) {
+            $script:TrafficTotal = @{ cUp = [long]$o.total.clash_up; cDown = [long]$o.total.clash_down
+                sUp = [long]$o.total.sakura_up; sDown = [long]$o.total.sakura_down }
+        }
+        if ($script:TrafficDay.date -ne (Get-Date -Format 'yyyy-MM-dd')) {
+            $script:TrafficDay = @{ date = (Get-Date -Format 'yyyy-MM-dd'); cUp = [long]0; cDown = [long]0; sUp = [long]0; sDown = [long]0 }
+        }
+    } catch { }
+}
+
+function Save-TrafficStore {
+    $cur = Get-TrafficSession
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    if ($script:TrafficDay.date -ne $today) {
+        # 跨天: 新的一天从 0 开始(累计 total 不重置)
+        $script:TrafficDay = @{ date = $today; cUp = [long]0; cDown = [long]0; sUp = [long]0; sDown = [long]0 }
+    }
+    foreach ($k in $script:TrafficKeys) {
+        $delta = [long]$cur[$k] - [long]$script:TrafficLast[$k]
+        if ($delta -lt 0) { $delta = 0 }
+        if ($delta -gt 0) {
+            $script:TrafficDay[$k]   = [long]$script:TrafficDay[$k] + $delta
+            $script:TrafficTotal[$k] = [long]$script:TrafficTotal[$k] + $delta
+        }
+    }
+    $script:TrafficLast = $cur
+    $script:LastTrafficSave = Get-Date
+    $obj = [ordered]@{
+        updated     = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
+        since       = $script:TrafficSince
+        note        = 'local traffic through the watchdog relay (bytes). NOT account quota.'
+        day         = [ordered]@{ date = $script:TrafficDay.date
+                                  clash_up = $script:TrafficDay.cUp; clash_down = $script:TrafficDay.cDown
+                                  sakura_up = $script:TrafficDay.sUp; sakura_down = $script:TrafficDay.sDown }
+        total       = [ordered]@{ clash_up = $script:TrafficTotal.cUp; clash_down = $script:TrafficTotal.cDown
+                                  sakura_up = $script:TrafficTotal.sUp; sakura_down = $script:TrafficTotal.sDown }
+    }
+    try {
+        $tmp = "$($script:TrafficFile).tmp"
+        [System.IO.File]::WriteAllText($tmp, ($obj | ConvertTo-Json -Depth 5), $U8NoBom)
+        Move-Item -LiteralPath $tmp -Destination $script:TrafficFile -Force
+    } catch { }
+}
+
+function Get-TrafficBrief {
+    $c = [double]$script:TrafficDay.cUp + [double]$script:TrafficDay.cDown
+    $s = [double]$script:TrafficDay.sUp + [double]$script:TrafficDay.sDown
+    return ('今日 C {0} / S {1}' -f (Format-Bytes $c), (Format-Bytes $s))
+}
+
+Read-TrafficStore
+$script:TrafficDayStart = [double]$script:TrafficDay.cUp + [double]$script:TrafficDay.cDown + [double]$script:TrafficDay.sUp + [double]$script:TrafficDay.sDown
+if ($script:TrafficDayStart -gt 0) {
+    Write-Log ("本机记账(今日): Clash ↑{0} ↓{1} | Sakura ↑{2} ↓{3}" -f `
+        (Format-Bytes $script:TrafficDay.cUp), (Format-Bytes $script:TrafficDay.cDown), `
+        (Format-Bytes $script:TrafficDay.sUp), (Format-Bytes $script:TrafficDay.sDown)) 'INFO'
 }
 
 Write-Log ("配置: 中转={0} 间隔={1}s 探测={2} 吞吐每{3}s/{4}KB 低速阈值={5}KB/s" -f `
@@ -1749,6 +1902,7 @@ function Reload-ConfigIfChanged {
         if ($fi.LastWriteTime -eq $script:CfgMTime) { return }
         $script:CfgMTime = $fi.LastWriteTime
         $new = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        Expand-ConfigEnvPaths $new
     } catch {
         Write-Log ('config.json 热加载失败(保持旧配置): ' + $_.Exception.Message) 'WARN'
         return
@@ -3060,12 +3214,18 @@ try {
                     (Format-Health $script:HealthSakura), $script:HealthTotal)
             } else { '' }
             $healthSep = if ($healthText) { ' | ' } else { '' }
-            Write-Status ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}{13}{14}" -f `
+            $statusLine = ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}{13}{14}" -f `
                 (Format-Ms $pr.Clash), (Format-Ms $pr.Sakura), `
                 (Format-Kbs $script:ThrClash), (Format-Kbs $script:ThrSakura), `
                 $actName, $script:Sides[$active].ProxyPort, `
                 $script:RelayPort, $script:SocksPort, $nodeInfo, [WdRelay]::LiveCount, $prefName, `
                 $sep, $geoText, $healthSep, $healthText)
+            Write-Status ($statusLine + ' | ' + (Get-TrafficBrief))
+
+            # 记账落盘(每 60 秒一次; 强杀最多丢 1 分钟, 正常退出还会再写一次)
+            if ($script:LastTrafficSave -eq [datetime]::MinValue -or (($now - $script:LastTrafficSave).TotalSeconds -ge 60)) {
+                Save-TrafficStore
+            }
         } catch {
             Write-Log ("循环异常: " + $_.Exception.Message) 'ERROR'
         }
@@ -3079,6 +3239,18 @@ try {
     if ($_.ScriptStackTrace) { Write-Log ('位置: ' + (($_.ScriptStackTrace -split "`n")[0])) 'ERROR' }
     $exitCode = 1
 } finally {
+    # 先记账再清理(中转还活着时才能读到最后一笔字节)
+    try {
+        Save-TrafficStore
+        $sess = Get-TrafficSession
+        $cAll = [double]$sess.cUp + [double]$sess.cDown
+        $sAll = [double]$sess.sUp + [double]$sess.sDown
+        if (($cAll + $sAll) -gt 0) {
+            Write-Log ("流量: 本次经中转 Clash ↑{0} ↓{1} | Sakura ↑{2} ↓{3} | 合计 {4}（本机记账, 非账号总额）" -f `
+                (Format-Bytes $sess.cUp), (Format-Bytes $sess.cDown), `
+                (Format-Bytes $sess.sUp), (Format-Bytes $sess.sDown), (Format-Bytes ($cAll + $sAll))) 'STAT'
+        }
+    } catch { }
     try {
         $note = [WdCleanup]::Run($script:PidFile, $script:BackupFile, $script:RelayPort, $false)
         Write-Log "退出清理完成: $note" 'STOP'

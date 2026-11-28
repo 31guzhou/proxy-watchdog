@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.5 · 代理看门狗 v3.5
+# Proxy Watchdog v3.6 · 代理看门狗 v3.6
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -473,6 +473,8 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
 | `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2800 行）/ main program |
 | `proxy-guard.ps1` | **异常退出守护**：看门狗被强杀时自动还原系统代理（隐藏进程，由看门狗拉起）/ exit guard: restores the system proxy when the watchdog is hard-killed |
+| `查流量.cmd` | 查流量入口：两个账号的额度 + 本机记账（纯 ASCII 外壳）/ traffic report entry point |
+| `traffic.ps1` | 查流量实现：查机场额度 + 读本机记账 / the traffic report implementation |
 | `restore-network.ps1` | 恢复网络实现（只碰系统代理）/ the restore implementation |
 | `config.json` | 全部可调参数 / all tunables |
 | `README.md` | 本手册 / this manual |
@@ -511,6 +513,8 @@ Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
 | `clash.secret.bak` | 仅 `gui` 模式，正常退出删除 / `gui` mode only, removed on clean exit | 控制口密钥原值备份 / backup of the original controller secret |
 | `STOP` | 出现即退出 / triggers exit | `停止看门狗.cmd` 写的停止信号 / stop flag |
 | `guard.pid` | 运行时 / runtime | 异常退出守护的 PID（正常退出自动删除）/ PID of the exit guard, removed on clean exit |
+| `traffic.json` | 持久 / persistent | **本机流量记账**：今日 + 累计，按 Clash / SakuraCat 分侧，单位字节 / local traffic accounting: today + total per side, in bytes |
+| `quota_sources.json` | 持久（敏感）/ persistent (sensitive) | **查流量用的订阅地址与面板 token**，只在本机，禁止入库 / subscription URLs and panel token for the traffic report; local only, never commit |
 
 **强制刷新 Sakura 配置缓存**：删掉 `state\sakura_core_cfg.json` 再启动（会短启一次前端抓取，约 5~10 秒窗口）。
 **Force a Sakura config refresh**: delete `state\sakura_core_cfg.json` then start (one short front-end capture, ~5–10 s).
@@ -558,6 +562,35 @@ Total: about **275 MB/day** at peak (an earlier version downloaded 200 KB every 
 **内存 / Memory**：约 **126 MB** 常驻、约 855 句柄、32 线程，长跑无增长（观察值 / observed）；主要来自运行时 `Add-Type` 编译的内联 C# 程序集。
 About **126 MB** RSS, ~855 handles, 32 threads, no growth over long runs; mostly the runtime-compiled inline C# assembly.
 
+### 查流量 / Traffic check（v3.6）
+
+**中文**
+
+双击 **`查流量.cmd`** 一次看到两组数字：
+
+| 分组 | 来源 | 含义 |
+|---|---|---|
+| **账号额度** | 机场服务器（订阅响应头 `subscription-userinfo`，SakuraCat 用面板 `/api/user/getSubscribe`） | 跨设备的真实已用/剩余/到期 |
+| **本机记账** | 看门狗中转层累计的实际字节（`state\traffic.json`） | 只算这台机器经 17890/17891 的流量 |
+
+两个数字**不会相等**：账号额度包含你所有设备、所有客户端；本机记账只包含这台机器经中转的部分（直连、其它软件的私设代理都不算）。
+
+**记账怎么来的**：中转层在每个 TCP 搬运循环里累加字节，按连接建立时的后端端口归类（7897 → Clash，12450 → Sakura；SOCKS5 入口同样计入），所以不产生任何额外流量。状态行末尾会显示 `今日 C 10.7MB / S 0B`；退出时日志写一条 `流量: 本次经中转 …`；每 60 秒原子写一次 `state\traffic.json`（强杀最多丢 1 分钟）。
+
+**订阅地址从哪来**：`state\quota_sources.json`（**敏感，已被 .gitignore 排除**）：
+- 奶云：从 Clash Verge 的 `profiles.yaml` 自动读取；
+- SakuraCat：从客户端 `shared_preferences.json` 的登录 token 调面板接口换取订阅地址；面板地址首次需要填一次 `sakura_api_base`。
+- 机场对 **User-Agent 做校验**（非 `clash-verge/*` 直接 404），脚本已伪装成客户端 UA。
+
+**English**
+
+Run **`查流量.cmd`**. It prints two separate things: **account quota** from the provider (subscription header / panel API — spans all your devices) and **local accounting** (bytes that actually passed through the watchdog relay on this machine). They are not equal and are not meant to be.
+
+Accounting is done inside the relay copy loops, classified by the backend port in use when the connection was opened (7897 → Clash, 12450 → Sakura; the SOCKS5 entry counts too), so it costs no extra traffic. The status line ends with `今日 C …MB / S …B`; on exit a `流量: 本次经中转 …` line is logged; `state\traffic.json` is written atomically every 60 s (a hard kill loses at most one minute).
+
+Subscription URLs and the panel token live only in `state\quota_sources.json` (gitignored). Providers reject non-Clash user agents with 404, so the script impersonates `clash-verge/*`.
+
+
 ---
 
 ## 12. 故障排查 / Troubleshooting
@@ -585,6 +618,9 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 |---|---|---|
 | **关掉代理后浏览器打不开网页，报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED`** | 关得太"硬"（任务管理器结束任务、控制台宿主崩溃）：系统代理还开着并指向已死的 17890，而中转已随作业对象消失 / hard kill left `ProxyEnable=1` pointing at a dead 17890 | **v3.4 起不用管**：异常退出守护会在 1~3 秒内自动还原代理（看 `logs\guard_YYYYMMDD.log`）；万一没生效，双击 `恢复网络.cmd` / auto-fixed since v3.4; otherwise run `恢复网络.cmd` |
 | **看门狗明明在跑、状态行"吞吐"数字还挺好看，但浏览器大量站点打不开** | **节点半死**：测速大文件那条路由还通，真实站点的握手/多站点访问大面积失败（日志里 `Sakura=--`、体检 `S=0/3`，中转上游失败计数上涨）/ **half-dead node**: the speedtest route still works while real sites fail | **v3.5 起自动处理**：体检发现当前侧真实站点大面积不通、另一侧正常 → 立刻切边（日志 `当前侧真实连通性差`）；两侧都不通 → 自动换节点。想看现状就看状态行的 `连通 C=x/3 S=y/3` / auto-handled since v3.5; watch the `连通` field |
+| `查流量.cmd` 报「订阅地址不可用(HTTP 404)」 | 机场对 UA 校验；或订阅 token 已被轮换（在 Clash Verge 里更新过订阅）/ provider UA check, or the subscription token was rotated | 先删 `state\quota_sources.json`，再运行 `traffic.ps1 -Refresh`；仍失败就在 Clash Verge 里更新一次订阅 / delete the state file and rerun with `-Refresh` |
+| `查流量.cmd` 报「缺少面板地址」/「登录 token 可能过期」 | SakuraCat 面板地址没填，或客户端登录态过期 / panel base missing or session expired | 用 `-Refresh` 前先把 `sakura_api_base` 填进 `state\quota_sources.json`；或打开一次 SakuraCat 客户端刷新登录 / fill it in, or open the client once |
+| 状态行 `今日 C … / S …` 一直是 0 | 记账从 v3.6 才开始，且只统计经中转的流量 / accounting starts at v3.6 and only counts relayed bytes | 正常；浏览器走系统代理时会有数字，直连不算 / expected |
 | 重启电脑后"没网" | 看门狗被强杀/关机时系统代理残留指向 17890 / stale system proxy pointing at a dead 17890 | 双击 **`恢复网络.cmd`**；或直接启动看门狗（启动第一步会自愈）/ run `恢复网络.cmd`, or just start the watchdog (self-heals first) |
 | 看不到窗口 | 默认终端是 Windows Terminal，看门狗是它的一个标签页 / default terminal is Windows Terminal and the watchdog is one of its tabs | 找 WT 的标签页；或用 `停止看门狗.cmd` 停掉重来 / look for the WT tab |
 | 两侧都显示失败 | 测速源被墙/超时 / speed-test sources blocked or timing out | 看 `logs\`；在 `config.json` 的 `speed.urls` 加备用源 / check logs, add fallback downloads |
@@ -667,6 +703,11 @@ curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_cod
 # 3) 停止 / stop（-NoPause 给脚本用；双击 .cmd 时会停住窗口 / -NoPause for automation）
 powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\all\1-vpn\stop-watchdog.ps1' -NoPause -WaitSeconds 45
 $LASTEXITCODE   # 0 = 全部收干净 / fully clean
+
+# 5b) 流量查询与记账（v3.6）/ traffic report (v3.6)
+powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\all\1-vpn\traffic.ps1' -NoPause
+$LASTEXITCODE   # 0 = 至少一个账号查到 / at least one account resolved
+Get-Content 'D:\all\1-vpn\state\traffic.json' -Encoding UTF8 | ConvertFrom-Json | Select-Object -ExpandProperty total
 
 # 4) 退出后必须全部为空 / everything must be empty afterwards
 (Get-Process verge-mihomo,core -ErrorAction SilentlyContinue | Measure-Object).Count   # 0
@@ -767,6 +808,28 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 - Sakura 的 API 12440 无认证，但同样只监听回环。
 - 日志里可能出现节点名（如 `🇯🇵 日本 AnyTLS 04`），不含密码；分享日志前可自行脱敏。
 
+**脱敏 / 提交前必读（v3.6 起）**
+
+本仓库要保证"提交上去的东西不含本机敏感信息"。硬规则：
+
+| 绝不能提交 / Never commit | 说明 / Why |
+|---|---|
+| `state\` 与 `logs\` | 含节点明文凭据、订阅缓存、运行日志 |
+| **订阅地址**（带 `token=`） | 等于账号凭据；奶云与 SakuraCat 各一条 |
+| **面板登录 token / uuid / 邮箱** | `state\quota_sources.json` 里存的就是这些，仅限本机 |
+| 本机用户名路径 | `config.json` 已改用 `%APPDATA%` 环境变量，不再出现 `C:\Users\<用户名>` |
+
+`config.json` 支持 `%APPDATA%` / `%USERPROFILE%` 这类环境变量（看门狗启动时展开），所以路径可以脱敏后入库。`查流量` 的输出**只显示域名**，从不打印 token。
+
+提交前自检（应无输出）/ pre-commit check (expect no output):
+
+```powershell
+cd D:\all\1-vpn
+git ls-files | ForEach-Object { git grep -n -E 'token=|eyJ|@qq\.com|uuid|subscribe_url|Users\\[^<]' -- $_ }
+```
+
+2026-11-28 核查结论：14 个提交的历史里**从未**出现 `state/`、`logs/`、订阅 token、面板 token、uuid 或邮箱。
+
 **English**
 
 - Both relays listen on **127.0.0.1** only; the SOCKS5 relay has **no authentication**, but it is unreachable from outside the machine.
@@ -774,6 +837,8 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 - In **`core` mode** the Clash controller on 9097 uses a **per-run random secret** (24 bytes / 48 hex chars) written only into `state\clash_core.yaml`; Clash Verge's real `config.yaml` secret is **not** touched. Only `gui` mode rewrites it temporarily and restores it from `state\clash.secret.bak` on exit.
 - Sakura's API on 12440 has no auth but also binds to loopback only.
 - Logs may contain node names but no passwords; redact them before sharing.
+
+**Redaction rules (v3.6+)**: never commit `state\`/`logs\`, subscription URLs (they carry `token=`), panel tokens, uuid or e-mail; local user-name paths have been replaced by `%APPDATA%`-style environment variables in `config.json` (the watchdog expands them at startup). The traffic report prints the **host only**, never a token. A history audit on 2026-11-28 found no `state/`, `logs/`, tokens, uuid or e-mail in any of the 14 commits.
 
 ---
 
@@ -920,6 +985,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.6 | **流量查询与记账**：① 中转层按后端分侧累计上下行字节（零额外流量），状态行加 `今日 C …/ S …`，退出写 `流量: 本次经中转 …`，每 60 秒原子落盘 `state\traffic.json`（今日 + 累计，强杀最多丢 1 分钟）；② 新增 `查流量.cmd` / `traffic.ps1`：一次输出**账号额度**（奶云走订阅响应头；SakuraCat 走面板 `/api/user/getSubscribe`，失败回退订阅头）与**本机记账**；③ **脱敏**：`config.json` 改用 `%APPDATA%` 环境变量（不再含本机用户名），订阅地址/面板 token 只存 `state\quota_sources.json`（gitignored），工具输出只显示域名；README 新增脱敏硬规则与提交前自检；核查 14 个历史提交均无凭据泄露。踩坑：机场按 User-Agent 校验（非 `clash-verge/*` 直接 404） |
 | v3.5 | **真实连通性体检**：新增 `config.health`（3 个真实站点 / 30 秒一轮 / 至少 2/3 通才算好线）。解决"**节点半死**"——测速大文件还能跑 487KB/s，真实站点却大面积失败，看门狗判定"可用"而永不切换，用户浏览器一片打不开（实测 Sakura 侧 `C=3/3 S=1/3`、`S=0/3`）。当前侧体检不过而另一侧正常 → **立刻切边**（优先级高于测速门槛、80% 回切比例、出口国别守护）；两侧都不通 → 触发节点轮换；启动时体检可**否决测速结论**（日志 `首轮连通性否决`）。中转新增**上游连接失败计数**（`UpstreamFails`）作为浏览器侧故障的直接证据并触发体检。状态行新增 `连通 C=x/3 S=y/3` |
 | v3.4 | **异常退出守护 `proxy-guard.ps1`**：接管系统代理后拉起一个隐藏独立进程，每秒盯看门狗 PID + 所有权标记；正常退出立刻自行消失，**被强杀（任务管理器结束任务/控制台宿主崩溃）则在 1~3 秒内自动执行 `watchdog.ps1 -RepairNetwork`**：还原系统代理、强停遗留内核、清状态文件。彻底解决"关掉代理后浏览器报『检查代理服务器和防火墙』"（旧版强杀时进程没机会跑清理，注册表残留 `ProxyEnable=1` → 死端口）。`-RepairNetwork` 修复模式新增；`停止看门狗.cmd` 会先收掉守护再动手（避免误判为异常退出而重复修复）；强杀回归测试新增"代理已还原 + 状态已清"断言 |
 | v3.3 | **自定义前置规则** `clash.prepend_rules`：把自定义规则插到订阅 `rules:` 最前面（优先级最高），用于修"域名被 `RULE-SET,cn,DIRECT` 判成直连导致网站看到真实国内 IP"这类问题；写入前会校验目标代理组是否存在，不存在则跳过并告警；默认已加 `DOMAIN,chat.z.ai` / `DOMAIN,z.ai` 走代理节点。新增第 16.2 节（z.ai `REGION_MISMATCH` 实测复盘） |
@@ -931,4 +997,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.5*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.6*

@@ -1,4 +1,4 @@
-# 工作日志（时间线）
+﻿# 工作日志（时间线）
 
 > 时间为 Asia/Shanghai，均为实际发生的操作与实测结果，未作事后美化。
 
@@ -403,3 +403,56 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - 排查时写的小工具函数别用 `$args` 当参数名（PS 自动变量），否则 curl 参数被吞。
 - 判断"看门狗是否正常"不能只看进程/端口/系统代理：**还要看真实站点是否通**（状态行 `连通` 字段就是为此加的）。
 - 版本号：v3.4 → v3.5；README：§1 标题、§6 新增「真实连通性体检」中英双语、§8 顶层配置表 `health.*`、§10 状态行（样例+两个字段）、§11 流量开销、§12 症状表新增「半死节点」行、§13.3 新增 2b 体检断言、变更记录 v3.5、页脚。
+
+## 2026-11-28 19:35 「两个账号用了多少流量」→ 流量查询 + 本机记账 + 脱敏 (v3.6)
+
+**需求**：① 查两个机场账号的流量用量；② 给看门狗加轻量流量记账；③ 文档；④ 脱敏，保证 GitHub 上的内容不含本机敏感信息。
+
+### 关键突破：SakuraCat 用量也能查了
+用户给出面板地址 `https://<面板域名>/dashboard`。面板是 **Next.js + Cloudflare**，`/api/v1/*` 全部 403。
+从面板前端 JS chunk 里挖出真实调用：`GET /api/user/getSubscribe`（**没有 v1**）。
+
+两个坑：
+1. **鉴权头是裸 token**：`Authorization: <jwt>`；加 `Bearer ` 反而 403（`{"success":false,"data":"未登录或登陆已过期"}`）。
+2. **机场按 User-Agent 校验**：非 `clash-verge/*` 的 UA 请求订阅地址直接 **404**（防白嫖），奶云同样如此。
+
+交叉验证：面板 API 的 `u/d/transfer_enable` 与订阅地址的 `subscription-userinfo` 头完全一致。
+
+### 查到的用量（2026-11-28 19:40）
+| 账号 | 已用 | 总额 | 剩余 | 到期 | 套餐 |
+|---|---|---|---|---|---|
+| 奶云 MilkCloud | 6.68 GiB | 100 GiB | 93.32 GiB | 2027-08-25 | 包月 |
+| SakuraCat | 28.56 GiB | 100 GiB | 71.44 GiB | 无期限 | 中量不限时流量包（用完为止，不可叠加） |
+
+> 结论：SC 是一次性总量，比奶云更"贵"，看门狗"奶云优先"策略正确，不用改。
+
+### 实现（ABCD）
+**A. `查流量.cmd` + `traffic.ps1`**
+- 双账号额度：奶云走订阅头；SC 走面板 API，失败回退订阅头；面板地址/订阅地址/token 只存 `state\quota_sources.json`（gitignored），输出只显示域名；
+- 同时输出本机记账（今日/累计，分侧）；
+- 主动发现订阅地址（奶云读 `profiles.yaml`，SC 用客户端 token 换），支持 `-Refresh`。
+
+**B. 本机流量记账（watchdog.ps1）**
+- C#：`WdRelay` 新增 `_cUp/_cDown/_sUp/_sDown` + `SetKnownPorts/ClassOf/AddTraffic/Stats`；`CopyOneWay` 增加方向参数，在搬运循环里累加；`WdSocks` 同步（SOCKS5 也计入）；
+- 状态行加 `| 今日 C 10.7MB / S 0B`；退出日志 `[STAT] 流量: 本次经中转 …`；
+- `state\traffic.json` 每 60 秒原子写（今日 + 累计），启动读回，跨天重置 day 但 total 不重置；强杀最多丢 1 分钟。
+
+**C. 文档**：README 新增 §11「查流量」小节（中英）、§9 文件/state 表、§12 症状 3 行、§13.3 验证 5b、变更记录 v3.6；版本 v3.5→v3.6。
+
+**D. 脱敏**
+- `config.json` 的 `C:\Users\admin\AppData\Roaming\...` → `%APPDATA%\...`（3 处）；看门狗新增 `Expand-ConfigEnvPaths`（启动 + 热加载都展开），已验证展开后路径真实存在；
+- README §14 新增「脱敏硬规则」表 + 提交前自检命令；
+- 工具输出只显示域名，从不打印 token；
+- 审计：已跟踪文件与 **14 个历史提交**均无 `state/`、`logs/`、订阅 token、面板 token、uuid、邮箱。
+
+### 验证
+- C# 隔离单测：临时中转 18990 → 下载 10,485,760 字节 → Clash 侧记录 `10,507,458`（+0.2% TLS/HTTP 开销），Sakura 侧 0；
+- v3.6 实跑：启动 → 经 17890 下载 10MB → 下行增量 11,085,085 字节（含探针 54KB），状态行 `今日 C 10.7MB / S 0B`；
+- `查流量.cmd`：2/2 成功，账号额度与本机记账并列输出，exit 0；
+- 脱敏自检：6 个 `.cmd` 全 ASCII；敏感模式仅命中文档里的"模式名"，无真实值。
+
+### 踩坑
+- **`-Host` 不能做参数名**：与 PowerShell 只读自动变量 `$Host` 冲突（`Cannot overwrite variable Host`），改 `-HostName`。
+- edit 工具仍会去掉 BOM：改完 `traffic.ps1` 后 PS 5.1 按 GBK 解析报一堆 `Unexpected token`，补 BOM 即好（老问题，第 N 次）。
+- `CopyOneWay` 签名加参数后，`WdSocks` 的两处调用也要同步，否则编译不过。
+- 面板 `/api/v1/*`（V2Board 老接口）在该面板全部 403，只能从 JS 里挖新接口。

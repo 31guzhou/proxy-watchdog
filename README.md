@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.4 · 代理看门狗 v3.4
+# Proxy Watchdog v3.5 · 代理看门狗 v3.5
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -321,6 +321,34 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 
 **Node rotation** (within a side): 3 consecutive slow cycles → latency-test all nodes through the control API with **16 workers** → switch to the fastest. Failed nodes are blacklisted for **5 minutes**; switching has a **30 s debounce**. The main proxy group is re-resolved every **5 minutes** (so switching Clash to rule/global mode at runtime does not point it at the wrong group). "Slow" uses an **adaptive baseline**: median of the last 10 throughput samples, failing only below 30 % of that (floor `min_kbs=20`), so a single jitter does not trigger a switch.
 
+### 真实连通性体检（v3.5 起）/ Real-connectivity health check (since v3.5)
+
+**中文**
+
+**问题**：只拿"吞吐"和"单点延迟"判断一条线路好不好，会漏掉一种很常见的坏法——**节点半死**：测速文件（大文件 CDN）还能跑几百 KB/s，但真实站点大面积打不开（握手失败、代理返回 502）。这时看门狗会认为"这条线很棒"而一直不切，用户看到的就是**浏览器打不开、看门狗却显示一切正常**。
+
+**做法**：看门狗每 **30 秒**（或中转出现上游失败、当前侧探测失败时立刻）用 **3 个真实站点**过一遍当前侧：`gstatic/generate_204`、`baidu.com`、`bing.com`，数"通了几个"。
+
+- 判据：HTTP 状态 < 500 且拿到响应才算通；代理自己返回 **5xx（如 502）= 上游坏了**，不算通；
+- **至少 2/3 通**才算这条线真的好（`health.min_ok_ratio`）；
+- **当前侧不通、另一侧通 → 立刻切边**，这条优先级**高于**测速门槛、80% 回切比例和出口国别判断（保网第一）；
+- **两侧都不通 → 触发节点轮换**（按原有 3 次阈值），换节点后再体检；
+- 启动时也先体检一次：测速说 Sakura 更快、但体检发现它只有 0/3，就**否决测速结论**直接走奶云（见 `首轮连通性否决` 日志）；
+- 状态行末尾多了 `连通 C=3/3 S=0/3` 字段，一眼看出两侧真实可用站点数。
+
+**English**
+
+**Problem**: judging a line only by *throughput* and a *single latency probe* misses a very common failure — a **half-dead node**: the big-file speedtest CDN still streams a few hundred KB/s while real sites mostly fail (TLS handshakes fail, the proxy answers 502). The watchdog then believes the line is excellent and never switches — the user sees a **broken browser while the status line says everything is fine**.
+
+**Fix**: every **30 s** (or immediately when relay upstream connections fail or the active side's probe fails) the watchdog opens **3 real sites** through the active side — `gstatic/generate_204`, `baidu.com`, `bing.com` — and counts how many succeed.
+
+- A site counts as reachable only with a real response and HTTP status < 500; **5xx from the proxy itself (e.g. 502) means the upstream is broken** and does not count;
+- **At least 2/3** must work (`health.min_ok_ratio`);
+- **Active side bad, other side good → switch sides immediately**, and this outranks the throughput margin, the 80 % return ratio and the exit-country guard (network first);
+- **Both sides bad → node rotation** (existing 3-cycle threshold), then re-check;
+- Startup also runs a health pass: if speed says Sakura is faster but health shows 0/3, the speed verdict is **overruled** and MilkCloud is used (log line `首轮连通性否决`);
+- The status line gains `连通 C=3/3 S=0/3` — real usable-site counts for both sides.
+
 ---
 
 ## 7. 运行模式 core / gui
@@ -350,6 +378,12 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `prefer.side` | `"clash"` | 首选侧 / preferred side: `clash` 或 `sakura` | ✅ |
 | `prefer.stickiness` | `1.25` | 偏好侧粘性倍数 / stickiness multiplier | ✅ |
 | `prefer.return_ratio` | `0.8` | 首选侧恢复到多少比率即切回 / ratio at which the preferred side wins back | ✅ |
+| `health.enabled` | `true` | 是否启用真实连通性体检 / enable real-connectivity health check | ✅ |
+| `health.every_seconds` | `30` | 体检周期 / health-check period | ✅ |
+| `health.min_gap_seconds` | `12` | 两次体检最小间隔 / minimum gap between checks | ✅ |
+| `health.timeout_ms` | `3500` | 单站点超时 / per-site timeout | ✅ |
+| `health.min_ok_ratio` | `0.6` | 至少多少比例站点可用才算好线 / fraction of sites that must work | ✅ |
+| `health.urls` | `gstatic/generate_204`、`baidu.com`、`bing.com` | 体检用的真实站点 / real sites used for the check | ✅ |
 
 ### `speed` — 测速 / measurement
 
@@ -486,7 +520,7 @@ Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
 ## 10. 状态行怎么读 / Reading the status line
 
 ```
-[03:28:34] 探测 Clash=173ms/Sakura=-- | 吞吐 Clash=424/Sakura=429KB/s | 用 Clash Verge ★首选:7897 | 中转:17890/17891 | 节点 [奶云 MilkCloud] 🇯🇵 日本 AnyTLS 04 | 连接 0 | 首选 奶云/Clash
+[03:28:34] 探测 Clash=173ms/Sakura=-- | 吞吐 Clash=424/Sakura=429KB/s | 用 Clash Verge ★首选:7897 | 中转:17890/17891 | 节点 [奶云 MilkCloud] 🇯🇵 日本 AnyTLS 04 | 连接 0 | 首选 奶云/Clash | 出口 135.84.210.172 JP | 连通 C=3/3 S=0/3
 ```
 
 > 实际是一整行，上面按版式换行显示 / it is a single line; wrapped here for readability only.
@@ -500,6 +534,8 @@ Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
 | `节点 [奶云 MilkCloud] 🇯🇵 日本 AnyTLS 04` | 当前节点组与节点名 / active group and node |
 | `连接 0` | 当前经过中转的活跃连接数 / live connections through the relay |
 | `首选 奶云/Clash` | 配置的首选侧 / configured preferred side |
+| `出口 135.84.210.172 JP` | 当前侧出口 IP 与国别 / exit IP and country of the active side |
+| `连通 C=3/3 S=0/3` | **真实连通性**：Clash / Sakura 各通几个真实站点（分母是 `health.urls` 的个数）；`--` = 还没测 / real health: usable sites per side (`--` = not measured yet) |
 
 状态行每约 **10 秒**刷一次（实测平均 10.2 s，最大 19 s）。
 The status line refreshes about every **10 s** (measured average 10.2 s, max 19 s).
@@ -513,6 +549,7 @@ The status line refreshes about every **10 s** (measured average 10.2 s, max 19 
 | 项目 / Item | 频率 / Frequency | 每次流量 / Per run |
 |---|---|---|
 | 延迟探测 `generate_204` | 每 10 秒，两侧**顺序** / every 10 s, both sides **sequentially** | 约几 KB / a few KB |
+| 真实连通性体检（3 个站点）/ health check (3 sites) | 每 30 秒测**当前侧**；当前侧异常时再测另一侧 / every 30 s for the active side, plus the other side when it looks bad | 每站点几百字节 / a few hundred bytes per site |
 | 吞吐测量（下 200 KB）/ throughput (200 KB) | 每 120 秒，两侧顺序、交替先后 / every 120 s, sequential, alternating order | 约 400 KB / ~400 KB |
 
 合计峰值约 **275 MB/天**（旧版每 10 秒各下 200 KB，约 3.2 GB/天）。
@@ -547,6 +584,7 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 | 症状 / Symptom | 原因 / Cause | 处理 / Action |
 |---|---|---|
 | **关掉代理后浏览器打不开网页，报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED`** | 关得太"硬"（任务管理器结束任务、控制台宿主崩溃）：系统代理还开着并指向已死的 17890，而中转已随作业对象消失 / hard kill left `ProxyEnable=1` pointing at a dead 17890 | **v3.4 起不用管**：异常退出守护会在 1~3 秒内自动还原代理（看 `logs\guard_YYYYMMDD.log`）；万一没生效，双击 `恢复网络.cmd` / auto-fixed since v3.4; otherwise run `恢复网络.cmd` |
+| **看门狗明明在跑、状态行"吞吐"数字还挺好看，但浏览器大量站点打不开** | **节点半死**：测速大文件那条路由还通，真实站点的握手/多站点访问大面积失败（日志里 `Sakura=--`、体检 `S=0/3`，中转上游失败计数上涨）/ **half-dead node**: the speedtest route still works while real sites fail | **v3.5 起自动处理**：体检发现当前侧真实站点大面积不通、另一侧正常 → 立刻切边（日志 `当前侧真实连通性差`）；两侧都不通 → 自动换节点。想看现状就看状态行的 `连通 C=x/3 S=y/3` / auto-handled since v3.5; watch the `连通` field |
 | 重启电脑后"没网" | 看门狗被强杀/关机时系统代理残留指向 17890 / stale system proxy pointing at a dead 17890 | 双击 **`恢复网络.cmd`**；或直接启动看门狗（启动第一步会自愈）/ run `恢复网络.cmd`, or just start the watchdog (self-heals first) |
 | 看不到窗口 | 默认终端是 Windows Terminal，看门狗是它的一个标签页 / default terminal is Windows Terminal and the watchdog is one of its tabs | 找 WT 的标签页；或用 `停止看门狗.cmd` 停掉重来 / look for the WT tab |
 | 两侧都显示失败 | 测速源被墙/超时 / speed-test sources blocked or timing out | 看 `logs\`；在 `config.json` 的 `speed.urls` 加备用源 / check logs, add fallback downloads |
@@ -619,6 +657,12 @@ Get-Process verge-mihomo,core
 
 # 2) 中转可用 / relay works
 curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code}`n" https://proof.ovh.net/files/10Mb.dat
+
+# 2b) 真实连通性（v3.5）/ real health (v3.5)
+# 日志应出现"真实连通性: Clash=x/3, Sakura=y/3"；选边被体检否决时应出现"首轮连通性否决"
+Get-Content 'D:\all\1-vpn\logs\watchdog_20261128.log' -Encoding UTF8 | Select-String '真实连通性|首轮连通性否决|当前侧真实连通性差'
+# 状态行末尾应带 连通 C=x/3 S=y/3；当前侧必须是通的那个
+curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code}`n" https://www.baidu.com   # 期望 200/302
 
 # 3) 停止 / stop（-NoPause 给脚本用；双击 .cmd 时会停住窗口 / -NoPause for automation）
 powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\all\1-vpn\stop-watchdog.ps1' -NoPause -WaitSeconds 45
@@ -876,6 +920,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.5 | **真实连通性体检**：新增 `config.health`（3 个真实站点 / 30 秒一轮 / 至少 2/3 通才算好线）。解决"**节点半死**"——测速大文件还能跑 487KB/s，真实站点却大面积失败，看门狗判定"可用"而永不切换，用户浏览器一片打不开（实测 Sakura 侧 `C=3/3 S=1/3`、`S=0/3`）。当前侧体检不过而另一侧正常 → **立刻切边**（优先级高于测速门槛、80% 回切比例、出口国别守护）；两侧都不通 → 触发节点轮换；启动时体检可**否决测速结论**（日志 `首轮连通性否决`）。中转新增**上游连接失败计数**（`UpstreamFails`）作为浏览器侧故障的直接证据并触发体检。状态行新增 `连通 C=x/3 S=y/3` |
 | v3.4 | **异常退出守护 `proxy-guard.ps1`**：接管系统代理后拉起一个隐藏独立进程，每秒盯看门狗 PID + 所有权标记；正常退出立刻自行消失，**被强杀（任务管理器结束任务/控制台宿主崩溃）则在 1~3 秒内自动执行 `watchdog.ps1 -RepairNetwork`**：还原系统代理、强停遗留内核、清状态文件。彻底解决"关掉代理后浏览器报『检查代理服务器和防火墙』"（旧版强杀时进程没机会跑清理，注册表残留 `ProxyEnable=1` → 死端口）。`-RepairNetwork` 修复模式新增；`停止看门狗.cmd` 会先收掉守护再动手（避免误判为异常退出而重复修复）；强杀回归测试新增"代理已还原 + 状态已清"断言 |
 | v3.3 | **自定义前置规则** `clash.prepend_rules`：把自定义规则插到订阅 `rules:` 最前面（优先级最高），用于修"域名被 `RULE-SET,cn,DIRECT` 判成直连导致网站看到真实国内 IP"这类问题；写入前会校验目标代理组是否存在，不存在则跳过并告警；默认已加 `DOMAIN,chat.z.ai` / `DOMAIN,z.ai` 走代理节点。新增第 16.2 节（z.ai `REGION_MISMATCH` 实测复盘） |
 | v3.2 | **停止可靠性重做**：`停止看门狗.cmd` 改为 6 步脚本（进度 / 45s 优雅等待 / 按 PID 记录强杀 / 端口确认 / 代理还原 / 状态清理 / 汇总 + 停住窗口 + 退出码）；内核放进 **Job Object**（`KILL_ON_JOB_CLOSE`），关窗、任务管理器强杀、崩溃都会**连带杀死内核**，不再有孤儿；监听句柄设为**不可继承**，消灭"幽灵端口"（父进程死了端口仍被占）；关窗处理器升级为「立即杀内核 + 还原代理 + 清状态」；启动时自动清理上次残留内核/幽灵端口；"是否在运行"改用**互斥体**判断（`停止看门狗.cmd`、`恢复网络.cmd` 同步改）；停止脚本跳过自身祖先进程链，绝不误杀调用者终端 |
@@ -886,4 +931,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.4*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.5*

@@ -89,7 +89,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.4 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.5 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -122,11 +122,14 @@ public static class WdRelay
     static TcpListener _listener;
     static volatile bool _running;
     static int _seq;
+    static int _upFails;
     static readonly ConcurrentDictionary<int, TcpClient> _live = new ConcurrentDictionary<int, TcpClient>();
 
     public static void Configure(int backendPort) { _backendPort = backendPort; }
     public static int BackendPort { get { return _backendPort; } }
     public static int LiveCount { get { return _live.Count; } }
+    // 浏览器经中转到后端代理的连接失败次数: 这是"用户那里打不开网页"最直接的证据
+    public static int UpstreamFails { get { return _upFails; } }
 
     public static void Start(int listenPort)
     {
@@ -167,7 +170,8 @@ public static class WdRelay
         try
         {
             up = new TcpClient();
-            up.Connect(IPAddress.Loopback, _backendPort);
+            try { up.Connect(IPAddress.Loopback, _backendPort); }
+            catch { Interlocked.Increment(ref _upFails); throw; }
             NetworkStream a = client.GetStream();
             NetworkStream b = up.GetStream();
             Thread t1 = new Thread(delegate() { CopyOneWay(a, b, up); });
@@ -555,6 +559,70 @@ public static class WdNet
         if (!swap) { ra = Speed(portA, url, maxBytes, timeoutMs); rb = Speed(portB, url, maxBytes, timeoutMs); }
         else       { rb = Speed(portB, url, maxBytes, timeoutMs); ra = Speed(portA, url, maxBytes, timeoutMs); }
         return "[A]" + ra + "[B]" + rb;
+    }
+
+    // 真实连通性体检: 挨个打开几个"真实站点", 返回通了几个.
+    // 动机: 测速文件(大文件 CDN)能下载, 不代表真的能浏览网页 —— 节点半死时
+    //       测速源那条路由通, 而 baidu/普通 HTTPS 站点大面积握手失败, 用户看到的就是断网.
+    // 判据: HTTP 状态 < 500 就算链路通(401/403 也说明连上了, 只是没权限).
+    public static bool RealHealthOne(int port, string url, int timeoutMs)
+    {
+        HttpWebResponse resp = null;
+        try
+        {
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Proxy = new WebProxy("http://127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture));
+            req.Timeout = timeoutMs;
+            req.ReadWriteTimeout = timeoutMs;
+            req.AllowAutoRedirect = true;
+            req.KeepAlive = false;
+            req.UserAgent = "ProxyWatchdog/3";
+            resp = (HttpWebResponse)req.GetResponse();
+            int st = (int)resp.StatusCode;
+            try
+            {
+                using (Stream s = resp.GetResponseStream())
+                {
+                    byte[] b = new byte[2048];
+                    int guard = 0;
+                    while (guard < 4 && s.Read(b, 0, b.Length) > 0) guard++;
+                }
+            }
+            catch { }
+            return st < 500;
+        }
+        catch (WebException we)
+        {
+            // 拿到 4xx(401/403/404)= 代理链路本身通, 只是该站点不给我们看;
+            // 拿到 5xx(如 502)= 代理/节点把请求转丢了, 恰恰是"半死"的典型症状, 不能算通.
+            try
+            {
+                if (we.Response != null)
+                {
+                    int st2 = (int)((HttpWebResponse)we.Response).StatusCode;
+                    try { ((HttpWebResponse)we.Response).Close(); } catch { }
+                    return st2 < 500;
+                }
+            }
+            catch { }
+            return false;
+        }
+        catch { return false; }
+        finally { if (resp != null) { try { resp.Close(); } catch { } } }
+    }
+
+    public static int RealHealth(int port, string urlsNl, int timeoutMs)
+    {
+        string[] urls = urlsNl.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        int ok = 0;
+        for (int i = 0; i < urls.Length; i++)
+        {
+            string u = urls[i].Trim();
+            if (u.Length == 0) continue;
+            if (RealHealthOne(port, u, timeoutMs)) ok++;
+        }
+        return ok;
     }
 
     // 抓取小段文本正文(出口 IP / 国别查询用), 走指定端口的代理
@@ -1199,6 +1267,40 @@ $script:PreferSide     = if ($script:Cfg.prefer -and $script:Cfg.prefer.side) { 
 $script:PreferStickiness  = if ($script:Cfg.prefer -and $null -ne $script:Cfg.prefer.stickiness) { [double]$script:Cfg.prefer.stickiness } else { 1.25 }
 $script:PreferReturnRatio = if ($script:Cfg.prefer -and $null -ne $script:Cfg.prefer.return_ratio) { [double]$script:Cfg.prefer.return_ratio } else { 0.8 }
 $script:LaunchMode     = if ($script:Cfg.launch_mode) { [string]$script:Cfg.launch_mode } else { 'core' }
+# ---------- 真实连通性体检 ----------
+# 为什么需要它: 中转选边/切节点原来只看"吞吐(测速下载)"与"单点延迟探测".
+# 实测过两种情况: ①测速源能跑 487KB/s, 但真实站点 baidu 握手失败/gstatic 502 -> 浏览器一片打不开;
+#                ②延迟探测一直失败, 但吞吐数字好看 -> 判定"可用", 永不切换.
+# 所以把"几个真实站点能不能打开"作为独立判据, 它既能否决测速数字, 也能触发切侧/切节点.
+$script:HealthEnabled  = $true
+$script:HealthEvery    = 30       # 每隔多少秒体检一次
+$script:HealthMinGap   = 12       # 两次体检的最小间隔(体检本身要几秒, 避免拖慢主循环)
+$script:HealthTimeout  = 3500     # 单个站点超时
+$script:HealthMinRatio = 0.6      # 至少 60% 站点可用才算"这条线真的好"
+$script:HealthUrls     = @('http://www.gstatic.com/generate_204', 'https://www.baidu.com/', 'https://www.bing.com/')
+$script:HealthClash    = -1       # 最近一次体检结果(通了几个); -1 = 还没测
+$script:HealthSakura   = -1
+$script:HealthTotal    = 3
+$script:HealthMinOk    = 2
+$script:HealthAt       = [datetime]::MinValue
+$script:LastHealthTry  = [datetime]::MinValue
+$script:LastUpFails    = 0        # 上一轮看到的中转上游失败计数(用于算增量)
+function Read-HealthConfig {
+    param($Cfg)
+    if (-not $Cfg -or -not $Cfg.health) { return }
+    $h = $Cfg.health
+    if ($null -ne $h.enabled)         { $script:HealthEnabled = [bool]$h.enabled }
+    if ($null -ne $h.every_seconds)   { $script:HealthEvery = [int]$h.every_seconds }
+    if ($null -ne $h.min_gap_seconds) { $script:HealthMinGap = [int]$h.min_gap_seconds }
+    if ($null -ne $h.timeout_ms)      { $script:HealthTimeout = [int]$h.timeout_ms }
+    if ($null -ne $h.min_ok_ratio)    { $script:HealthMinRatio = [double]$h.min_ok_ratio }
+    if ($null -ne $h.urls)            { $script:HealthUrls = @($h.urls | ForEach-Object { [string]$_ }) }
+    $script:HealthTotal = [int]$script:HealthUrls.Count
+    if ($script:HealthTotal -lt 1) { $script:HealthTotal = 1 }
+    $script:HealthMinOk = [int][Math]::Ceiling($script:HealthTotal * $script:HealthMinRatio)
+    if ($script:HealthMinOk -lt 1) { $script:HealthMinOk = 1 }
+}
+Read-HealthConfig $script:Cfg
 # ---------- 出口 IP / 国别守护 ----------
 $script:GeoEnabled    = $false
 $script:GeoEvery      = 600
@@ -1251,6 +1353,7 @@ $script:VergeChanged   = $false
 function Get-TestUrl { return [string]$script:TestUrls[$script:TestUrlIdx] }
 function Format-Kbs([double]$k) { if ($k -lt 0) { return '--' } else { return ('{0:N0}' -f $k) } }
 function Format-Ms([double]$m)  { if ($m -lt 0) { return '--' } else { return ('{0:N0}ms' -f $m) } }
+function Format-Health([int]$ok) { if ($ok -lt 0) { return '--' } else { return ([string]$ok) } }
 
 function New-Side {
     param($Obj, [string]$Key)
@@ -1670,6 +1773,7 @@ function Reload-ConfigIfChanged {
         if ($null -ne $new.prefer.return_ratio) { $script:PreferReturnRatio = [double]$new.prefer.return_ratio }
     }
     Read-GeoConfig $new
+    Read-HealthConfig $new
     if ($script:TestUrlIdx -ge $script:TestUrls.Count) { $script:TestUrlIdx = 0 }
     Write-Log 'config.json 已热更新(阈值/测速源/间隔生效; 端口类需重启)' 'EVT'
 }
@@ -2158,6 +2262,43 @@ function Measure-Throughput {
     return @{ Clash = (Parse-Speed $p.A); Sakura = (Parse-Speed $p.B) }
 }
 
+function Measure-HealthSide {
+    param([string]$Sk)
+    $s = $script:Sides[$Sk]
+    if (-not $s -or -not $s.ProxyPort) { return -1 }
+    if (-not (Test-ListenPort $s.ProxyPort)) { return -1 }
+    $ok = [WdNet]::RealHealth([int]$s.ProxyPort, ($script:HealthUrls -join "`n"), [int]$script:HealthTimeout)
+    return [int]$ok
+}
+
+function Set-HealthResult {
+    param([string]$Sk, [int]$Ok)
+    if ($Ok -lt 0) { return }
+    if ($Sk -eq 'clash') { $script:HealthClash = $Ok } else { $script:HealthSakura = $Ok }
+    $script:HealthAt = Get-Date
+}
+
+function Get-HealthOf {
+    param([string]$Sk)
+    if (-not $script:HealthEnabled) { return -1 }
+    if ($Sk -eq 'clash') { return [int]$script:HealthClash }
+    return [int]$script:HealthSakura
+}
+
+function Test-HealthFresh {
+    if (-not $script:HealthEnabled) { return $false }
+    if ($script:HealthTotal -lt 1) { return $false }
+    if ($script:HealthAt -eq [datetime]::MinValue) { return $false }
+    return (((Get-Date) - $script:HealthAt).TotalSeconds -lt ($script:HealthEvery * 3 + 15))
+}
+
+function Test-SideSick {
+    param([string]$Sk)
+    if (-not (Test-HealthFresh)) { return $false }
+    $h = Get-HealthOf $Sk
+    return ($h -ge 0 -and $h -lt $script:HealthMinOk)
+}
+
 # ---------- 出口 IP / 国别守护 ----------
 # 目的: 有些机场的"香港/日本"节点出口 IP 其实落在中国电信/联通号段里,
 #       国际 IP 库判成 HK/JP, 但国内 IP 库(以及 z.ai 这类国内公司的站点)会判成中国,
@@ -2256,6 +2397,18 @@ function Update-Relay {
     $stick = [double]$script:PreferStickiness
     $retRatio = [double]$script:PreferReturnRatio
 
+    # ---- 真实连通性(最硬的证据) ----
+    # 测速数字只说明"大文件下载这条路顺", 真实浏览还要走 DNS/握手/多站点, 两者经常不一致.
+    $hCur = Get-HealthOf $cur
+    $hOth = Get-HealthOf $othKey
+    $hFresh = Test-HealthFresh
+    $hTot = [int]$script:HealthTotal
+    $hMinOk = [int]$script:HealthMinOk
+    $curSick = $hFresh -and ($hCur -ge 0) -and ($hCur -lt $hMinOk)
+    $othSick = $hFresh -and ($hOth -ge 0) -and ($hOth -lt $hMinOk)
+    $othWell = $hFresh -and ($hOth -ge $hMinOk)
+    $preferSick = if ($prefer) { [bool](Test-SideSick $prefer) } else { $false }
+
     $curOk = $curK -ge $script:MinK
     $othOk = $othK -ge $script:MinK
     $preferOk = $preferK -ge $script:MinK
@@ -2263,6 +2416,10 @@ function Update-Relay {
     $curUsable = $curOk -or ($curProbe -ge 0 -and $curK -lt 0)
     $othUsable = $othOk -or ($othProbe -ge 0 -and $othK -lt 0)
     $preferUsable = $preferOk -or ($preferProbe -ge 0 -and $preferK -lt 0)
+    # 真实站点大面积打不开 -> 测速数字再好看也不算"可用"
+    if ($curSick) { $curUsable = $false }
+    if ($othSick) { $othUsable = $false }
+    if ($preferSick) { $preferUsable = $false }
     if ($curUsable) { $script:CurFail = 0 } else { $script:CurFail++ }
 
     $switchTo = $null; $reason = ''
@@ -2270,7 +2427,12 @@ function Update-Relay {
     $curDomestic = Test-SideDomestic $cur
     $othDomestic = Test-SideDomestic $othKey
     $geoBlock = ($script:GeoAvoid -and $othDomestic -and -not $curDomestic)
-    if ($othUsable -and $script:CurFail -ge [int]$script:Cfg.switch.fail_cycles_to_switch_relay) {
+    if ($curSick -and $othWell) {
+        # 保网优先: 当前侧真实站点打不开(浏览器已经在报错), 另一侧能打开 -> 立刻换,
+        # 这条优先级高于测速门槛、回切比例和出口国别判断.
+        $switchTo = $othKey
+        $reason = ('当前侧真实连通性差({0}/{1} 站点可用)' -f $hCur, $hTot)
+    } elseif ($othUsable -and $script:CurFail -ge [int]$script:Cfg.switch.fail_cycles_to_switch_relay) {
         # 当前侧连续不可用 -> 立即换到另一侧(保网优先, 即使那一侧出口被判为国内)
         $switchTo = $othKey
         $reason = "当前侧连续$($script:CurFail)次不可用"
@@ -2284,7 +2446,7 @@ function Update-Relay {
         }
     } elseif ($cur -eq $prefer) {
         # 当前就是偏好侧: 只有另一侧"明显更快"(要跨过更高的门槛)才切走
-        if ($othOk -and $curOk -and $othK -ge ($curK * $margin * $stick)) {
+        if ($othOk -and $curOk -and -not $othSick -and $othK -ge ($curK * $margin * $stick)) {
             if ($script:Cand -eq $othKey) { $script:CandCycles++ } else { $script:Cand = $othKey; $script:CandCycles = 1 }
             if ($script:CandCycles -ge [int]$script:Cfg.switch.relay_confirm_cycles) {
                 $switchTo = $othKey
@@ -2302,7 +2464,7 @@ function Update-Relay {
         } elseif ($preferUsable -and -not $curUsable) {
             $switchTo = $prefer
             $reason = '当前侧不可用, 回切偏好侧'
-        } elseif ($preferOk -and $curOk -and $preferK -ge ($curK * $retRatio)) {
+        } elseif ($preferOk -and $curOk -and -not $preferSick -and $preferK -ge ($curK * $retRatio)) {
             if ($script:Cand -eq $prefer) { $script:CandCycles++ } else { $script:Cand = $prefer; $script:CandCycles = 1 }
             if ($script:CandCycles -ge [int]$script:Cfg.switch.relay_confirm_cycles) {
                 $switchTo = $prefer
@@ -2699,6 +2861,25 @@ try {
     Write-Log ("首轮吞吐: Clash={0}KB/s, Sakura={1}KB/s -> 走 {2}" -f `
         (Format-Kbs $thr.Clash), (Format-Kbs $thr.Sakura), $script:RelayBackend) 'EVT'
 
+    # 6.5) 首轮真实连通性体检: 测速好看的线路未必真能打开网页, 双方各测一遍再定选边
+    if ($script:HealthEnabled) {
+        $hC = Measure-HealthSide 'clash'
+        $hS = Measure-HealthSide 'sakura'
+        Set-HealthResult 'clash' $hC | Out-Null
+        Set-HealthResult 'sakura' $hS | Out-Null
+        Write-Log ("真实连通性: Clash={0}/{1}, Sakura={2}/{3} 站点可用" -f `
+            (Format-Health $hC), $script:HealthTotal, (Format-Health $hS), $script:HealthTotal) 'EVT'
+        $hMap = @{ clash = [int]$hC; sakura = [int]$hS }
+        $chosen = $script:RelayBackend
+        $otherKey = if ($chosen -eq 'clash') { 'sakura' } else { 'clash' }
+        if (($hMap[$chosen] -ge 0) -and ($hMap[$chosen] -lt $script:HealthMinOk) -and
+            ($hMap[$otherKey] -ge $script:HealthMinOk)) {
+            Write-Log ("首轮连通性否决: {0} 只有 {1}/{2} 站点可用, 改用 {3}" -f `
+                $chosen, $hMap[$chosen], $script:HealthTotal, $otherKey) 'EVT'
+            $script:RelayBackend = $otherKey
+        }
+    }
+
     # 7) 启动中转 + 自检(探测)
     [WdRelay]::Configure($script:Sides[$script:RelayBackend].ProxyPort)
     [WdRelay]::Start($script:RelayPort)
@@ -2792,6 +2973,37 @@ try {
             $othProbe = if ($curKey -eq 'clash') { $pr.Sakura } else { $pr.Clash }
             $curThr = if ($curKey -eq 'clash') { $script:ThrClash } else { $script:ThrSakura }
             $curThrFreshGood = ((($now - $script:LastThrTime).TotalSeconds -lt 150) -and $curThr -ge $script:MinK)
+
+            # 真实连通性体检(节流): 决定"网页到底能不能打开", 而不是"测速数字好不好看".
+            # 触发: 周期到 / 中转上游连接失败 / 当前侧延迟探测失败.
+            $upFailsTotal = 0
+            try { $upFailsTotal = [WdRelay]::UpstreamFails } catch { }
+            $upFailsDelta = [int]$upFailsTotal - [int]$script:LastUpFails
+            if ($upFailsDelta -lt 0) { $upFailsDelta = 0 }
+            if ($upFailsDelta -gt 0) { $script:LastUpFails = [int]$upFailsTotal }
+            if ($script:HealthEnabled) {
+                $needHealth = $false
+                if ($script:HealthAt -eq [datetime]::MinValue) { $needHealth = $true }
+                if ((($now - $script:HealthAt).TotalSeconds -ge $script:HealthEvery)) { $needHealth = $true }
+                if ($upFailsDelta -ge 2) { $needHealth = $true }
+                if ($curProbe -lt 0) { $needHealth = $true }
+                if ($needHealth -and (($now - $script:LastHealthTry).TotalSeconds -ge $script:HealthMinGap)) {
+                    $script:LastHealthTry = $now
+                    $hCurNow = Measure-HealthSide $curKey
+                    Set-HealthResult $curKey $hCurNow | Out-Null
+                    if ($upFailsDelta -gt 0) {
+                        Write-Log ("浏览器侧中转失败 {0} 次(累计 {1})" -f $upFailsDelta, $upFailsTotal) 'WARN'
+                    }
+                    if ($hCurNow -ge 0 -and $hCurNow -lt $script:HealthMinOk) {
+                        # 当前侧疑似坏线: 马上测另一侧, 好让选边逻辑在同一轮就能换过去
+                        $hOthKey = if ($curKey -eq 'clash') { 'sakura' } else { 'clash' }
+                        $hOthNow = Measure-HealthSide $hOthKey
+                        Set-HealthResult $hOthKey $hOthNow | Out-Null
+                        Write-Log ("真实连通性: 当前侧 {0} 只有 {1}/{2} 站点可用 (另一侧 {3}/{2})" -f `
+                            $curKey, $hCurNow, $script:HealthTotal, $hOthNow) 'WARN'
+                    }
+                }
+            }
             $due = (($now - $script:LastThrTime).TotalSeconds -ge $script:ThrEvery)
             $urgent = ($curProbe -lt 0 -and -not $curThrFreshGood -and $othProbe -ge 0 -and (($now - $script:LastThrTry).TotalSeconds -ge $script:ThrMinGap))
             if ($due -or $urgent) {
@@ -2808,20 +3020,21 @@ try {
                 Write-Log ("吞吐测量: Clash={0}KB/s, Sakura={1}KB/s" -f (Format-Kbs $thr.Clash), (Format-Kbs $thr.Sakura)) 'INFO'
             }
 
-            # 选边(基于吞吐 + 探测可用性 + 偏好侧)
+            # 选边(基于吞吐 + 探测可用性 + 偏好侧 + 真实连通性)
             Update-Relay $script:ThrClash $script:ThrSakura $pr.Clash $pr.Sakura | Out-Null
 
-            # 当前侧健康 -> 切节点(以吞吐为准, 探测只作快速提示)
+            # 当前侧健康 -> 切节点(吞吐/探测/真实连通性 三者任一异常都算)
             $active = $script:RelayBackend
             $activeProbe = if ($active -eq 'clash') { $pr.Clash } else { $pr.Sakura }
             $activeThr = if ($active -eq 'clash') { $script:ThrClash } else { $script:ThrSakura }
             $thrFresh = (($now - $script:LastThrTime).TotalSeconds -lt 150)
             $s = $script:Sides[$active]
             $effMin = Get-AdaptiveMinK $s
-            if ($thrFresh -and $activeThr -ge $effMin) {
-                # 吞吐已证明可用: 即使探测失败也不切节点, 避免无谓抖动
+            $activeSick = Test-SideSick $active
+            if ($thrFresh -and $activeThr -ge $effMin -and -not $activeSick) {
+                # 吞吐已证明可用且真实站点也通: 即使探测失败也不切节点, 避免无谓抖动
                 $s.Slow = 0
-            } elseif ($activeProbe -lt 0 -or ($thrFresh -and $activeThr -lt $effMin)) {
+            } elseif ($activeSick -or $activeProbe -lt 0 -or ($thrFresh -and $activeThr -lt $effMin)) {
                 $s.Slow++
             } else {
                 $s.Slow = 0
@@ -2842,12 +3055,17 @@ try {
             }
             $geoText = if ($script:GeoShow) { Get-SideExitText $active } else { '' }
             $sep = if ($script:GeoShow) { ' | ' } else { '' }
-            Write-Status ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}" -f `
+            $healthText = if ($script:HealthEnabled) {
+                ('连通 C={0}/{1} S={2}/{3}' -f (Format-Health $script:HealthClash), $script:HealthTotal, `
+                    (Format-Health $script:HealthSakura), $script:HealthTotal)
+            } else { '' }
+            $healthSep = if ($healthText) { ' | ' } else { '' }
+            Write-Status ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}{13}{14}" -f `
                 (Format-Ms $pr.Clash), (Format-Ms $pr.Sakura), `
                 (Format-Kbs $script:ThrClash), (Format-Kbs $script:ThrSakura), `
                 $actName, $script:Sides[$active].ProxyPort, `
                 $script:RelayPort, $script:SocksPort, $nodeInfo, [WdRelay]::LiveCount, $prefName, `
-                $sep, $geoText)
+                $sep, $geoText, $healthSep, $healthText)
         } catch {
             Write-Log ("循环异常: " + $_.Exception.Message) 'ERROR'
         }

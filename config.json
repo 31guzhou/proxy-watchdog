@@ -56,6 +56,18 @@
                    "stickiness":  1.25,
                    "return_ratio":  0.8
                },
+    "health":  {
+                   "enabled":  true,
+                   "every_seconds":  30,
+                   "min_gap_seconds":  12,
+                   "timeout_ms":  3500,
+                   "min_ok_ratio":  0.6,
+                   "urls":  [
+                                "http://www.gstatic.com/generate_204",
+                                "https://www.baidu.com/",
+                                "https://www.bing.com/"
+                            ]
+               },
     "geo":    {
                    "enabled":  true,
                    "check_every_seconds":  600,

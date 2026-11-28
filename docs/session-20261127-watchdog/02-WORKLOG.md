@@ -456,3 +456,36 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - edit 工具仍会去掉 BOM：改完 `traffic.ps1` 后 PS 5.1 按 GBK 解析报一堆 `Unexpected token`，补 BOM 即好（老问题，第 N 次）。
 - `CopyOneWay` 签名加参数后，`WdSocks` 的两处调用也要同步，否则编译不过。
 - 面板 `/api/v1/*`（V2Board 老接口）在该面板全部 403，只能从 JS 里挖新接口。
+
+---
+
+## 2026-11-28 23:30 「浏览器又显示代理有问题」→ 静默强杀复盘 + 守护脱离进程树 (v3.7)
+
+### 现象
+- 23:20 用户报浏览器"代理有问题"；查：`ProxyEnable=1 / 127.0.0.1:17890`，但 **17890/17891/7897/12450 全无监听**，看门狗与守护进程都不存在。
+- `watchdog_20261128.log` 最后一行 23:15:53 是正常状态行，之后**没有任何** `[STOP]`/`[STAT]`/异常行；`core_clash.out.log` 停在 23:15:59；`guard_20261128.log` 自 19:46:33 后无记录。
+- 系统未重启（uptime 1天22小时）、无崩溃/关机/电源事件、无计划任务触发、无 PowerShell 操作日志。
+
+### 定位
+- 关键证据：**DSH 自身在 23:16:08 重启过**（当前所有 Harness 进程创建时间均为 23:16:08/09 及之后）。
+- 19:46 那只看门狗是我用 `Start-Process '...\启动看门狗.cmd'` 从 DSH（命令运行器）里启动的，因此看门狗 + 两个内核 + 守护（作为子孙/同树）都落在宿主的进程树里。宿主 23:15:5x 退出/重启时整棵树被**静默终止**（`TerminateProcess`，不带 CTRL 事件）→ 关窗处理器 `OnCtrl(2)` 没机会跑 → 注册表残留 `ProxyEnable=1` + 死端口 → 浏览器报代理错误。
+- 顺带证伪一个判据：`IsProcessInJob(h, NULL)` 在这台机器上对 explorer/dwm 等**所有**进程都返回 True，没有区分度，不能用来判断"是否被宿主作业收容"。
+
+### 修复（v3.7）
+1. **守护进程改用 WMI 创建**（`Invoke-CimMethod Win32_Process Create`）：父进程是 `WmiPrvSE.exe`，不再属于看门狗进程树，宿主重启也活着 → 能兜底还原代理；WMI 创建失败时回退 `Start-Process` 并标注方式。
+2. **主循环每分钟巡检守护**（`Test-GuardianAlive`：查 `guard.pid` + 进程存在 + 命令行含 `proxy-guard.ps1`），被杀即重新拉起。
+3. **启动时打印进程父链**，父链里出现自动化宿主（Harness/node/Code/python 等）时告警说明风险。
+4. **新增 `start-detached.ps1`**：走 WMI 拉起 `启动看门狗.cmd`（独立控制台窗口、父进程 `WmiPrvSE`），先查单实例互斥体，再等到"17890 在听 + 系统代理指向 17890"才返回（最长 180 秒；冷启动约 30~80 秒，原来 60 秒会误报超时）。
+5. README：标题/页脚 v3.7、§3 守护与 `start-detached` 说明（中英）、§9 文件表、§12 新增"宿主重启导致代理凭空坏"症状行、§13.1 新增硬规则（禁止从宿主 `Start-Process` 启动）、§13.3 加"守护必须挂在 WmiPrvSE 下"断言与 3.16s 实测、变更记录 v3.7。
+
+### 验证
+- 修复代理：`watchdog.ps1 -RepairNetwork` → `ProxyEnable=0`，直达网络恢复。
+- 脱离启动：`start-detached.ps1` → exit 0；看门狗 28740/26300 的父链为 `powershell <- cmd.exe`；守护 15012/31020 的父进程 = **WmiPrvSE.exe**（已脱离）。
+- **强杀回归**：`Stop-Process -Force` 静默杀看门狗 → 守护 1 秒内发现、**3.16 秒**完成修复（`ProxyEnable=0`、内核被杀、17890/17891 无监听、`state\` 只剩两个缓存），守护日志 `修复子进程结束, 退出码=0`。
+- 中转实测：`gstatic/generate_204` 204、`baidu` 200、`bing` 200（204.9KB）。
+
+### 踩坑
+- **BOM 必须最后一次补**：我在补过 BOM 后又用 edit 改了两处（删 `InJob` → 换成父链诊断），BOM 再次被剥掉 → PS 5.1 按 GBK 解析 → `-RepairNetwork` 解析失败、守护修复退出码=1、代理没还原。补 BOM 后立刻恢复。这是本轮唯一一次"修复没生效"，教训记为流程硬约束。
+- `IsProcessInJob` 无区分度（见上）；`NtQueryInformationProcess(ProcessJobObjectInformation=26)` 在此环境返回 `job=NULL`，也不可靠 → 改用"父进程链"这种可解释证据。
+- `Add-Type -MemberDefinition` 里不能写 `using`，必须全限定名。
+- `$pid` 是只读自动变量，函数参数不能叫 `-pid`。

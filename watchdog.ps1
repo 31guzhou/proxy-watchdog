@@ -89,7 +89,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.6 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.7 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -1606,6 +1606,22 @@ function Stop-Guardian {
     } catch { }
 }
 
+function Test-GuardianAlive {
+    $gf = Join-Path $script:Root 'state\guard.pid'
+    if (-not (Test-Path $gf)) { return $false }
+    $gid = 0
+    try {
+        $txt = ([System.IO.File]::ReadAllText($gf)).Trim()
+        if ($txt -match '^\d+$') { $gid = [int]$txt }
+    } catch { return $false }
+    if ($gid -le 0) { return $false }
+    $gp = Get-CimInstance Win32_Process -Filter "ProcessId=$gid" -ErrorAction SilentlyContinue
+    if (-not $gp) { return $false }
+    # 只认本项目的守护进程, 防止 PID 复用误判
+    if ($gp.CommandLine -and $gp.CommandLine -notlike '*proxy-guard.ps1*') { return $false }
+    return $true
+}
+
 function Start-Guardian {
     $gf = Join-Path $script:Root 'state\guard.pid'
     $guard = Join-Path $script:Root 'proxy-guard.ps1'
@@ -1616,19 +1632,37 @@ function Start-Guardian {
     Stop-Guardian          # 先清理上一轮残留
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path $psExe)) { $psExe = 'powershell.exe' }
+    $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+                 '-File', ('"' + $guard + '"'), '-ParentPid', [string]$PID, '-Root', ('"' + [string]$script:Root + '"'))
+    $gpid = 0
+    $how = ''
+    # 首选: WMI 创建 -> 父进程是 WmiPrvSE, 不属于本进程的控制台, 也不在本进程的作业对象里.
+    # 这样即使看门狗被"结束进程树"/作业对象回收静默强杀, 守护仍然活着并还原系统代理.
     try {
-        $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
-                     '-File', ('"' + $guard + '"'), '-ParentPid', [string]$PID, '-Root', ('"' + [string]$script:Root + '"'))
-        $gp = Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden -PassThru
-        if ($gp) {
-            try { [System.IO.File]::WriteAllText($gf, [string]$gp.Id, $U8NoBom) } catch { }
-            Write-Log ("异常退出守护已就绪 (guard.pid={0})：即使本进程被强杀，也会自动还原系统代理" -f $gp.Id) 'EVT'
-            return $true
+        $cmdLine = ('"{0}" ' -f $psExe) + ($argList -join ' ')
+        $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
+        if ($r -and [int]$r.ReturnValue -eq 0 -and [int]$r.ProcessId -gt 0) {
+            $gpid = [int]$r.ProcessId
+            $how = 'WMI(脱离作业对象)'
+        } else {
+            Write-Log ('WMI 创建守护失败 (ReturnValue=' + $r.ReturnValue + ')') 'WARN'
         }
     } catch {
-        Write-Log ('异常退出守护启动失败: ' + $_.Exception.Message) 'WARN'
+        Write-Log ('WMI 创建守护失败: ' + $_.Exception.Message) 'WARN'
     }
-    return $false
+    # 回退: 普通隐藏进程(会继承作业对象, 仅保证同一控制台关闭时仍存活)
+    if ($gpid -le 0) {
+        try {
+            $gp = Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden -PassThru
+            if ($gp) { $gpid = [int]$gp.Id; $how = 'Start-Process(继承作业对象)' }
+        } catch {
+            Write-Log ('异常退出守护启动失败: ' + $_.Exception.Message) 'WARN'
+        }
+    }
+    if ($gpid -le 0) { return $false }
+    try { [System.IO.File]::WriteAllText($gf, [string]$gpid, $U8NoBom) } catch { }
+    Write-Log ("异常退出守护已就绪 (guard.pid={0}, 方式={1})：即使本进程被强杀，也会自动还原系统代理" -f $gpid, $how) 'EVT'
+    return $true
 }
 
 
@@ -3083,6 +3117,25 @@ try {
     Write-OwnerMarker
     Write-Log "系统代理已接管 -> 127.0.0.1:$($script:RelayPort) (已写所有权标记)" 'EVT'
     Start-Guardian | Out-Null
+    # 父进程链诊断: 若从自动化宿主(命令运行器/IDE/脚本调度器)里启动, 宿主退出/重启时
+    # 可能把整棵进程树静默终止 -> 关窗处理器来不及还原系统代理. 守护进程已改为 WMI 创建
+    # (父进程 WmiPrvSE, 不是本进程的子孙), 这种场景下仍能兜底还原代理.
+    try {
+        $chain = New-Object System.Collections.Generic.List[string]
+        $cur = $PID
+        for ($i = 0; $i -lt 5; $i++) {
+            $pp = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue
+            if (-not $pp) { break }
+            $chain.Add(('{0}({1})' -f $pp.Name, $pp.ProcessId))
+            $cur = [int]$pp.ParentProcessId
+            if ($cur -le 0) { break }
+        }
+        Write-Log ('进程父链: ' + ($chain -join ' <- ')) 'INFO'
+        $autoHost = $chain | Where-Object { $_ -match 'Harness|node\.exe|Code\.exe|devenv|python' }
+        if ($autoHost) {
+            Write-Log ('注意: 由自动化宿主启动 (' + ($autoHost -join ', ') + ')，宿主重启会连带终止本进程；已由守护进程兜底还原代理。长期使用请双击 启动看门狗.cmd') 'WARN'
+        }
+    } catch { }
     Write-Log '就绪。按 Q / Ctrl+C / 关闭窗口 = 全部退出；关机/注销会自动还原网络' 'START'
 
     if ($ForceThroughputTest) {
@@ -3093,6 +3146,7 @@ try {
     # 9) 主循环
     $script:LastGroupRefresh = Get-Date
     $script:LastLogRotate = Get-Date
+    $script:LastGuardCheck = Get-Date
     Refresh-MainGroups
     while (-not $script:Stop -and -not [WdCleanup]::Requested -and -not (Test-Path $script:StopFile)) {
         $cycleStart = Get-Date
@@ -3107,6 +3161,15 @@ try {
             if (((Get-Date) - $script:LastLogRotate).TotalSeconds -ge 600) {
                 Rotate-Logs
                 $script:LastLogRotate = Get-Date
+            }
+
+            # 守护进程存活巡检: 守护若被杀, 看门狗再被强杀就没人还原系统代理了 -> 每分钟补拉
+            if (((Get-Date) - $script:LastGuardCheck).TotalSeconds -ge 60) {
+                $script:LastGuardCheck = Get-Date
+                if (-not (Test-GuardianAlive)) {
+                    Write-Log '异常退出守护已消失，重新拉起' 'WARN'
+                    Start-Guardian | Out-Null
+                }
             }
 
             Update-Health 'clash'

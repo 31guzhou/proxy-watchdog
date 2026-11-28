@@ -8,8 +8,11 @@
 ## 0. 一分钟上手
 
 ```powershell
-# 启动（用户平时双击这个）
-Start-Process 'D:\all\1-vpn\启动看门狗.cmd'
+# 启动
+#   * 用户平时双击 'D:\all\1-vpn\启动看门狗.cmd'
+#   * agent / 自动化环境【必须】用下面这个（v3.7）：WMI 创建, 脱离调用方进程树,
+#     否则宿主(命令运行器/IDE)重启会把整棵进程树静默强杀 -> 代理残留死端口
+powershell -NoProfile -ExecutionPolicy Bypass -File 'D:\all\1-vpn\start-detached.ps1'
 
 # 停止
 Start-Process 'D:\all\1-vpn\停止看门狗.cmd'
@@ -17,6 +20,8 @@ Start-Process 'D:\all\1-vpn\停止看门狗.cmd'
 # 强杀/关机后断网时恢复网络（不启动看门狗）
 Start-Process 'D:\all\1-vpn\恢复网络.cmd'
 ```
+
+> **v3.7 起必须知道的故障模式**：看门狗"凭空消失、日志无 `[STOP]`/`[STAT]`，浏览器报代理错误"= 它被宿主进程树**静默强杀**了。守护进程已改为 WMI 创建（父进程 `WmiPrvSE.exe`），这种强杀下也会在 **3 秒内**还原系统代理。诊断命令见 README §12 第 2 行。
 
 成功启动的标志（约 20~40 秒）：
 
@@ -58,7 +63,8 @@ Start-Process 'D:\all\1-vpn\恢复网络.cmd'
 |---|---|---|
 | `watchdog.ps1` | 95KB / 2315 行 | 主程序：内联 C# + PowerShell 逻辑 |
 | `config.json` | 2.4KB | 全部可调参数（支持热加载部分） |
-| `启动看门狗.cmd` | 0.2KB | 唯一启动入口（纯 ASCII） |
+| `启动看门狗.cmd` | 0.2KB | 用户启动入口（纯 ASCII） |
+| `start-detached.ps1` | 3.5KB | **v3.7** agent/自动化专用启动：WMI 创建 → 父进程 `WmiPrvSE`，不继承调用方进程树 |
 | `停止看门狗.cmd` | 1KB | 写 `state\STOP`，并等待内核全部退出（纯 ASCII） |
 | `恢复网络.cmd` | 0.2KB | 调 `restore-network.ps1` |
 | `restore-network.ps1` | 7.8KB | 只修系统代理，不启动看门狗、不动代理进程 |

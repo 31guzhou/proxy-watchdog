@@ -489,3 +489,33 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - `IsProcessInJob` 无区分度（见上）；`NtQueryInformationProcess(ProcessJobObjectInformation=26)` 在此环境返回 `job=NULL`，也不可靠 → 改用"父进程链"这种可解释证据。
 - `Add-Type -MemberDefinition` 里不能写 `using`，必须全限定名。
 - `$pid` 是只读自动变量，函数参数不能叫 `-pid`。
+---
+
+## 2026-11-28 23:50 「为什么有两个窗口，怎么老是有弹窗」→ 守护进程无窗口化 (v3.8)
+
+### 现象
+- 任务栏/Windows Terminal 里有两个窗口：`Proxy Watchdog | 中转 …`（左，正常）和 `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`（右，全黑、空的）。
+- 用户反馈"老是弹出来"。
+
+### 定位
+- 右窗口 = **异常退出守护** `proxy-guard.ps1` 的控制台。v3.7 为脱离宿主进程树改用 `Invoke-CimMethod Win32_Process Create`，但**没有传任何窗口标志** → 系统给它分配一个可见控制台；本机默认终端是 Windows Terminal，于是表现为多开一个黑窗。
+- "老是弹"的原因二连：① 守护每次被重建就弹一个（看门狗 60 秒巡检发现守护消失会重建；23:30→23:33 就重建过一次）；② 我每轮修 bug 的 stop/start 也各弹一个。
+- 三种创建方式实测对比（`AttachConsole` + `GetConsoleWindow` + `IsWindowVisible`）：WMI 裸创建 = 可见；WMI + `-WindowStyle Hidden` = 仍创建第二个控制台会话（`OpenConsole` 计数 +1）；**`CREATE_NO_WINDOW` = 无控制台窗口**。
+- 顺带发现：WMI 创建的进程 `Win32_Process.CommandLine` 为空 → `Stop-Guardian` 的"命令行含 proxy-guard.ps1"判据识别不到，停止时会残留守护进程（23:44 现场抓到 pid=15228）。
+
+### 修复
+1. 内联 C# 新增 `WdSpawn.StartNoWindow()`：`CreateProcess` + `CREATE_NO_WINDOW|CREATE_NEW_PROCESS_GROUP`，SW_HIDE。
+2. `Start-Guardian` 首选 `WdSpawn`（无控制台窗口），WMI 降为回退（会多窗口，仅在 CreateProcess 失败时用），日志记录"方式=CREATE_NO_WINDOW(无控制台窗口)"。
+3. `proxy-guard.ps1` 的修复子进程（`watchdog.ps1 -RepairNetwork`）改用 `ProcessStartInfo` + `CreateNoWindow=$true`（原来 `& $psExe` 在无控制台的守护里会再分配一个控制台 → 修复时弹窗）。
+4. `Stop-Guardian` 增加回退判据：命令行**为空**且进程名 `powershell.exe` 且 PID 来自本项目 `state\guard.pid` → 也认作守护并杀死（防残留）。
+5. 巡检日志加"第 N 次"计数，便于发现守护反复死亡。
+
+### 验证
+- 启动后：`OpenConsole` 计数 = **1**（只有看门狗）、可见窗口只有 `Proxy Watchdog`、守护 30944/32584 父进程 `powershell.exe`、`窗口可见=False`。
+- 强杀回归：`Stop-Process -Force` 杀掉看门狗 → **2.6 秒**自愈（代理还原、内核/端口清理、`state` 清空），修复子进程退出码 0，**过程中可见窗口数始终 = 1**（无弹窗）。
+- 经中转实测：gstatic 204 / bing 200。
+
+### 踩坑
+- **`-WindowStyle Hidden` 不等于"没有控制台"**：它只是隐藏窗口，控制台会话照建；在 WT 默认终端下仍可能多一个窗口/标签。要真正不弹窗必须 `CREATE_NO_WINDOW`。
+- `IsWindowVisible(GetConsoleWindow())` 在 WT 托管的伪控制台下会给出误导结果；用 **`OpenConsole` 进程计数** 判断"有没有多开控制台会话"更可靠。
+- WMI 创建的进程在 `Win32_Process.CommandLine` 里可能为空字符串 → 任何"按命令行识别自己人"的逻辑都要有回退判据。

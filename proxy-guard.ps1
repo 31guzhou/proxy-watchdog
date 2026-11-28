@@ -10,6 +10,7 @@
 
     本脚本由 watchdog.ps1 在接管系统代理后以"隐藏进程"方式拉起:
       * 独立控制台, 不属于看门狗的作业对象 -> 不会被连带杀掉
+        (v3.8: WMI 创建时带 -WindowStyle Hidden, 控制台窗口隐藏, 不再弹黑窗)
       * 每秒检查一次: 看门狗还活着吗? 所有权标记 state\proxy.owned 还在吗?
       * 看门狗正常退出会删掉标记 -> 本进程立即自行退出(不留残留)
       * 看门狗异常消失且标记还在 -> 调用 watchdog.ps1 -RepairNetwork
@@ -107,10 +108,23 @@ if (-not (Test-Path $wd)) {
 
 G-Log '开始修复: 还原系统代理 / 清理残留内核 / 清状态文件'
 try {
-    # 子进程自己会把 [REPAIR] 明细写进同一个 guard 日志, 这里不再回显(避免编码不一致的乱码行)
-    & $psExe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $wd -RepairNetwork 2>&1 | Out-Null
-    $rc = $LASTEXITCODE
-    if ($null -eq $rc) { $rc = 0 }
+    # v3.8: 必须用 CreateNoWindow 启动修复子进程.
+    # 守护自己是没有控制台的, 若用 `& $psExe ...` 直接调, 子进程会被分配一个新控制台 ->
+    # 默认终端是 Windows Terminal 时就会弹一个黑窗口. 这里显式禁止.
+    # 子进程自己会把 [REPAIR] 明细写进同一个 guard 日志, 这里不再回显(避免编码不一致的乱码行).
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $psExe
+    $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $wd + '" -RepairNetwork'
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $pr = [System.Diagnostics.Process]::Start($psi)
+    $null = $pr.StandardOutput.ReadToEnd()
+    $null = $pr.StandardError.ReadToEnd()
+    $null = $pr.WaitForExit(60000)
+    $rc = $pr.ExitCode
+    if ($null -eq $rc) { $rc = -1 }
     G-Log ("修复子进程结束, 退出码=" + $rc)
 } catch {
     G-Log ('修复调用失败: ' + $_.Exception.Message)

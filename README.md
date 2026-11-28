@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.7 · 代理看门狗 v3.7
+# Proxy Watchdog v3.8 · 代理看门狗 v3.8
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -160,6 +160,9 @@ Two first-run behaviours:
 > 它每秒检查看门狗是否还活着：**正常退出** → 立刻自行消失（不留进程）；**被强杀** → 调用 `watchdog.ps1 -RepairNetwork` 还原系统代理 + 清残留 + 强停遗留内核，然后退出（实测静默强杀后 **3 秒内**代理已还原为直连）。看门狗还每分钟巡检一次，守护若被杀会自动重新拉起。
 > 所以"关了代理、浏览器却报『检查代理服务器和防火墙』"不会再发生。守护自己的日志在 `logs\guard_YYYYMMDD.log`。
 >
+> **v3.8 起守护进程「无窗口」**：守护用 `CREATE_NO_WINDOW` 创建，**不占任何控制台窗口**，所以任务栏/Windows Terminal 里只会有一个窗口（看门狗本身）。
+> 历史说明：v3.7 用 WMI 创建守护时没带窗口标志，系统会额外分配一个控制台 —— 在"默认终端 = Windows Terminal"的机器上表现为**凭空多出一个黑窗口**（有时反复出现，因为守护被重建一次就弹一个）。v3.8 已从根上消除，并顺带修好"WMI 创建进程命令行读不到导致停止脚本杀不掉守护"的残留问题。
+>
 > **v3.7 新增 `start-detached.ps1`（给自动化用）**：看门狗若从**命令运行器 / IDE / 自动化宿主**里启动，会继承宿主的进程树；宿主一旦重启，整棵树可能被**静默强杀**（连关窗处理器都来不及跑），注册表就残留指向死端口的 `ProxyEnable=1`。用 `start-detached.ps1` 启动（WMI 创建 → 父进程 `WmiPrvSE`）可避开这种连带。用户手动双击 `启动看门狗.cmd` 不受此影响。
 
 正常停止（Q / Ctrl+C / 停止脚本）依次做：
@@ -201,6 +204,8 @@ Four stop methods, all ending with "cores + relays + system proxy cleaned up":
 | **Close the window / kill from Task Manager** | Also safe: both cores live in a **Job Object** (`KILL_ON_JOB_CLOSE`), so the OS kills them the moment the watchdog process disappears; closing the window also restores the proxy and drops the state files. Even a hard Task Manager kill — with no chance to run cleanup code — is covered by the **exit guard** (`proxy-guard.ps1`) described below |
 
 > **Since v3.4 there is an "exit guard"; since v3.7 it truly lives outside the process tree**: after taking over the system proxy, the watchdog starts the hidden `proxy-guard.ps1`. From v3.7 it is created **through WMI** (parent = `WmiPrvSE.exe`, so it is not a descendant of the watchdog), which means neither "end process tree" nor a **restart of the host program that launched the watchdog** can take it down. Every second it checks whether the watchdog is still alive: normal exit → it disappears immediately; hard kill → it runs `watchdog.ps1 -RepairNetwork`, which restores the system proxy, cleans the leftovers and force-stops orphan cores, then exits (measured: the proxy is back to direct **within 3 s** of a silent hard kill). The watchdog also re-spawns it within a minute if it ever disappears. That is why "I turned the proxy off and the browser now says *checking the proxy server and firewall*" can no longer happen. Its log is `logs\guard_YYYYMMDD.log`.
+>
+> **New in v3.8 — the exit guard is windowless**: it is created with `CREATE_NO_WINDOW`, so it occupies **no console window at all**; you will only ever see one window (the watchdog). Historically v3.7 created it through WMI without window flags, which made Windows allocate an extra console — on machines whose default terminal is Windows Terminal that showed up as **an extra black window popping out of nowhere** (repeatedly, once per guard rebuild). Fixed at the root in v3.8, together with a leftover-guard bug (WMI-created processes report an empty command line, so the stop script could not identify them).
 >
 > **New in v3.7 — `start-detached.ps1` (for automation)**: a watchdog started from a **command runner / IDE / automation host** inherits that host's process tree. If the host restarts, the whole tree can be **silently killed** (not even the console-close handler runs) and the registry keeps `ProxyEnable=1` pointing at a dead port. `start-detached.ps1` launches it via WMI (parent `WmiPrvSE`), which avoids that. Double-clicking `启动看门狗.cmd` yourself is unaffected.
 
@@ -476,7 +481,7 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
 | `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
 | `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 2800 行）/ main program |
-| `proxy-guard.ps1` | **异常退出守护**：看门狗被强杀时自动还原系统代理（隐藏进程；**v3.7 起由 WMI 创建，父进程 `WmiPrvSE`，不在看门狗进程树里**）/ exit guard: restores the system proxy when the watchdog is hard-killed (since v3.7 created via WMI, parent `WmiPrvSE`) |
+| `proxy-guard.ps1` | **异常退出守护**：看门狗被强杀时自动还原系统代理（`CREATE_NO_WINDOW` 创建，**无控制台窗口、不弹窗**；v3.8 起）/ exit guard: restores the system proxy when the watchdog is hard-killed (created with `CREATE_NO_WINDOW` since v3.8, so no window and no pop-ups) |
 | `start-detached.ps1` | **脱离宿主进程树启动**（v3.7）：给自动化/代理环境用，避免宿主重启时连带静默强杀 / start outside the caller's process tree (v3.7); for automation hosts |
 | `查流量.cmd` | 查流量入口：两个账号的额度 + 本机记账（纯 ASCII 外壳）/ traffic report entry point |
 | `traffic.ps1` | 查流量实现：查机场额度 + 读本机记账 / the traffic report implementation |
@@ -622,7 +627,8 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 | 症状 / Symptom | 原因 / Cause | 处理 / Action |
 |---|---|---|
 | **关掉代理后浏览器打不开网页，报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED`** | 关得太"硬"（任务管理器结束任务、控制台宿主崩溃）：系统代理还开着并指向已死的 17890，而中转已随作业对象消失 / hard kill left `ProxyEnable=1` pointing at a dead 17890 | **v3.4 起不用管**：异常退出守护会在 1~3 秒内自动还原代理（看 `logs\guard_YYYYMMDD.log`）；万一没生效，双击 `恢复网络.cmd` / auto-fixed since v3.4; otherwise run `恢复网络.cmd` |
-| **看门狗明明在跑、也没人碰它，代理却突然坏了；日志在某个时刻"凭空断掉"，没有 `[STOP]` / 没有 `[STAT]`** | **静默强杀**：看门狗是从某个**宿主程序**（命令运行器 / IDE / 自动化代理）里启动的，宿主退出或重启时把整棵进程树连带终止，连关窗处理器都不给机会，注册表残留 `ProxyEnable=1` + 死端口。v3.7 实测：2026-11-28 23:15:5x 因宿主重启触发 / **silent hard kill**: the watchdog was launched by a host program which terminated its whole process tree on restart | **v3.7 起自动兜底**：守护进程改为 WMI 创建（父进程 `WmiPrvSE`，不在看门狗进程树里），宿主重启也能在 **3 秒内**还原代理并清理残留；一分钟巡检会自动补拉被杀掉的守护。**长期使用请自己双击 `启动看门狗.cmd`；自动化环境用 `start-detached.ps1`** / auto-covered since v3.7; start it yourself, or use `start-detached.ps1` from automation |
+| **任务栏/终端里多出一个黑窗口（标题是 `…\WindowsPowerShell\v1.0\powershell.exe`，里面全黑）** | 那是**异常退出守护**的控制台。v3.7 用 WMI 创建守护时没带窗口标志 → 系统多分配一个控制台；本机默认终端是 Windows Terminal，于是多一个窗口；守护每次被重建就再弹一个 / the exit guard's own console (v3.7 created it without window flags) | **v3.8 已修**：守护用 `CREATE_NO_WINDOW` 创建，不占任何窗口。升级后只会剩看门狗一个窗口；确认方法：`(Get-Process OpenConsole).Count` 应为 1 / fixed in v3.8; verify `OpenConsole` count is 1 |
+| **看门狗明明在跑、也没人碰它，代理却突然坏了；日志在某个时刻"凭空断掉"，没有 `[STOP]` / 没有 `[STAT]`** | **静默强杀**：看门狗是从某个**宿主程序**（命令运行器 / IDE / 自动化代理）里启动的，宿主退出或重启时把整棵进程树连带终止，连关窗处理器都不给机会，注册表残留 `ProxyEnable=1` + 死端口。v3.7 实测：2026-11-28 23:15:5x 因宿主重启触发 / **silent hard kill**: the watchdog was launched by a host program which terminated its whole process tree on restart | **v3.7 起自动兜底**：守护进程用 `CREATE_NO_WINDOW` 创建（v3.8 起无窗口），宿主重启也能在 **3 秒内**还原代理并清理残留；一分钟巡检会自动补拉被杀掉的守护。**长期使用请自己双击 `启动看门狗.cmd`；自动化环境用 `start-detached.ps1`** / auto-covered since v3.7/3.8; start it yourself, or use `start-detached.ps1` from automation |
 | **看门狗明明在跑、状态行"吞吐"数字还挺好看，但浏览器大量站点打不开** | **节点半死**：测速大文件那条路由还通，真实站点的握手/多站点访问大面积失败（日志里 `Sakura=--`、体检 `S=0/3`，中转上游失败计数上涨）/ **half-dead node**: the speedtest route still works while real sites fail | **v3.5 起自动处理**：体检发现当前侧真实站点大面积不通、另一侧正常 → 立刻切边（日志 `当前侧真实连通性差`）；两侧都不通 → 自动换节点。想看现状就看状态行的 `连通 C=x/3 S=y/3` / auto-handled since v3.5; watch the `连通` field |
 | `查流量.cmd` 报「订阅地址不可用(HTTP 404)」 | 机场对 UA 校验；或订阅 token 已被轮换（在 Clash Verge 里更新过订阅）/ provider UA check, or the subscription token was rotated | 先删 `state\quota_sources.json`，再运行 `traffic.ps1 -Refresh`；仍失败就在 Clash Verge 里更新一次订阅 / delete the state file and rerun with `-Refresh` |
 | `查流量.cmd` 报「缺少面板地址」/「登录 token 可能过期」 | SakuraCat 面板地址没填，或客户端登录态过期 / panel base missing or session expired | 用 `-Refresh` 前先把 `sakura_api_base` 填进 `state\quota_sources.json`；或打开一次 SakuraCat 客户端刷新登录 / fill it in, or open the client once |
@@ -704,6 +710,10 @@ Get-Process verge-mihomo,core
 $g = Get-Content 'D:\all\1-vpn\state\guard.pid'
 $gp = Get-CimInstance Win32_Process -Filter "ProcessId=$g"
 (Get-CimInstance Win32_Process -Filter "ProcessId=$($gp.ParentProcessId)").Name   # 期望 WmiPrvSE.exe
+
+# 1c) v3.8 断言: 守护不能多占控制台窗口 (弹窗回归检查)
+(Get-Process OpenConsole -ErrorAction SilentlyContinue | Measure-Object).Count      # 必须是 1 (只有看门狗)
+# 可见窗口只应有 "Proxy Watchdog | 中转 ..." 一个; 若多出标题为 ...powershell.exe 的黑窗 = 回归
 
 # 2) 中转可用 / relay works
 curl.exe -sS --noproxy '*' -x http://127.0.0.1:17890 -m 15 -o NUL -w "%{http_code}`n" https://proof.ovh.net/files/10Mb.dat
@@ -999,6 +1009,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| v3.8 | **守护进程无窗口化，彻底消除"多一个黑窗口"**：v3.7 改用 WMI 创建守护时没带窗口标志 → 系统为它分配控制台；本机默认终端是 Windows Terminal，于是任务栏多出第二个黑窗口（标题 `…\WindowsPowerShell\v1.0\powershell.exe`），且守护每被重建一次就再弹一个（看门狗每分钟巡检会重建）。实测对比三种创建方式：WMI 裸创建=窗口可见、`-WindowStyle Hidden`=仍多开一个控制台会话、**`CREATE_NO_WINDOW`=无控制台窗口**。修复：新增内联 C# `WdSpawn`（`CreateProcess` + `CREATE_NO_WINDOW`），守护重启也用它创建；`proxy-guard.ps1` 里的修复子进程改用 `ProcessStartInfo.CreateNoWindow` 启动（否则修复时会弹一次窗）；顺带修 `Stop-Guardian` 对 WMI 创建进程（命令行为空）识别不到、导致残留守护的问题。验证：`OpenConsole` 计数=1、可见窗口只有 `Proxy Watchdog`、静默强杀自愈 **2.6 s** 且全程无新窗口 |
 | v3.7 | **静默强杀兜底**：定位到 2026-11-28 23:15:5x 那次"浏览器又报代理有问题"的真因——看门狗是从 DSH（命令运行器）里用 `Start-Process` 启动的，宿主在 23:16:08 重启时把整棵进程树**静默终止**（日志凭空断掉、无 `[STOP]`/`[STAT]`，关窗处理器没机会跑），注册表残留 `ProxyEnable=1` + `127.0.0.1:17890` 死端口。修复：① 异常退出守护改用 **WMI 创建**（父进程 `WmiPrvSE.exe`），不再属于看门狗进程树，宿主重启也能存活并还原代理；② 主循环每分钟**巡检守护**，被杀即重新拉起；③ 启动时打印**进程父链**并在自动化宿主下告警；④ 新增 `start-detached.ps1`（WMI 拉起的脱离式启动，自动化专用）；⑤ README 增加"宿主重启导致代理坏"的症状行与硬规则。实测：静默强杀后 **3.16 s** 自愈完成（代理还原 + 内核/端口清理 + 状态清空）。另修复：改文件后忘记补 BOM 导致 `-RepairNetwork` 解析失败（守护修复退出码 1）——BOM 必须**最后一次**写 |
 | v3.6 | **流量查询与记账**：① 中转层按后端分侧累计上下行字节（零额外流量），状态行加 `今日 C …/ S …`，退出写 `流量: 本次经中转 …`，每 60 秒原子落盘 `state\traffic.json`（今日 + 累计，强杀最多丢 1 分钟）；② 新增 `查流量.cmd` / `traffic.ps1`：一次输出**账号额度**（奶云走订阅响应头；SakuraCat 走面板 `/api/user/getSubscribe`，失败回退订阅头）与**本机记账**；③ **脱敏**：`config.json` 改用 `%APPDATA%` 环境变量（不再含本机用户名），订阅地址/面板 token 只存 `state\quota_sources.json`（gitignored），工具输出只显示域名；README 新增脱敏硬规则与提交前自检；核查 14 个历史提交均无凭据泄露。踩坑：机场按 User-Agent 校验（非 `clash-verge/*` 直接 404） |
 | v3.5 | **真实连通性体检**：新增 `config.health`（3 个真实站点 / 30 秒一轮 / 至少 2/3 通才算好线）。解决"**节点半死**"——测速大文件还能跑 487KB/s，真实站点却大面积失败，看门狗判定"可用"而永不切换，用户浏览器一片打不开（实测 Sakura 侧 `C=3/3 S=1/3`、`S=0/3`）。当前侧体检不过而另一侧正常 → **立刻切边**（优先级高于测速门槛、80% 回切比例、出口国别守护）；两侧都不通 → 触发节点轮换；启动时体检可**否决测速结论**（日志 `首轮连通性否决`）。中转新增**上游连接失败计数**（`UpstreamFails`）作为浏览器侧故障的直接证据并触发体检。状态行新增 `连通 C=x/3 S=y/3` |
@@ -1012,4 +1023,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.7*
+*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.8*

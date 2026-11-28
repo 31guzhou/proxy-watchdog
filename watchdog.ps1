@@ -89,7 +89,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.7 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.8 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -887,6 +887,63 @@ public static class WdJob
     }
 }
 
+// 无窗口启动子进程(v3.8): CREATE_NO_WINDOW 让子进程根本不带控制台窗口.
+// 背景: 本机默认终端是 Windows Terminal, 任何"分配了可见控制台"的子进程都会弹一个黑窗口.
+// 内核用 Start-Process -WindowStyle Hidden 已经够用; 守护进程额外需要 CREATE_NO_WINDOW 兜底.
+public static class WdSpawn
+{
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct STARTUPINFO
+    {
+        public int cb;
+        public string lpReserved;
+        public string lpDesktop;
+        public string lpTitle;
+        public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
+        public short wShowWindow, cbReserved2;
+        public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct PROCESS_INFORMATION
+    {
+        public IntPtr hProcess, hThread;
+        public int dwProcessId, dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern bool CreateProcess(string lpApplicationName, string lpCommandLine, IntPtr lpProcessAttributes, IntPtr lpThreadAttributes, bool bInheritHandles, uint dwCreationFlags, IntPtr lpEnvironment, string lpCurrentDirectory, ref STARTUPINFO lpStartupInfo, out PROCESS_INFORMATION lpProcessInformation);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool CloseHandle(IntPtr h);
+
+    const uint CREATE_NO_WINDOW = 0x08000000;
+    const uint CREATE_NEW_PROCESS_GROUP = 0x00000200;
+    const int STARTF_USESHOWWINDOW = 0x00000001;
+
+    public static int StartNoWindow(string exe, string args, string cwd)
+    {
+        try
+        {
+            STARTUPINFO si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(typeof(STARTUPINFO));
+            si.dwFlags = STARTF_USESHOWWINDOW;
+            si.wShowWindow = 0;   // SW_HIDE
+            PROCESS_INFORMATION pi;
+            string cmd = "\"" + exe + "\" " + args;
+            if (!CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false,
+                               CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP,
+                               IntPtr.Zero, cwd, ref si, out pi))
+                return -1;
+            int pid = pi.dwProcessId;
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            return pid;
+        }
+        catch { return -1; }
+    }
+}
+
 public static class WdCleanup
 {
     const string RegPath = @"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
@@ -1596,8 +1653,15 @@ function Stop-Guardian {
             if ($txt -match '^\d+$') { $gid = [int]$txt }
             if ($gid -gt 0 -and $gid -ne $PID) {
                 $gp = Get-CimInstance Win32_Process -Filter "ProcessId=$gid" -ErrorAction SilentlyContinue
-                # 只杀确实是本项目的守护进程, 绝不误杀
-                if ($gp -and $gp.CommandLine -and $gp.CommandLine -like '*proxy-guard.ps1*') {
+                # 只杀确实是本项目的守护进程, 绝不误杀.
+                # WMI 创建的进程 CommandLine 可能为空 -> 退一步: 空命令行 + powershell.exe 才认
+                # (PID 来自我们自己的 state\guard.pid, 不是扫描来的)
+                $isGuard = $false
+                if ($gp) {
+                    if ($gp.CommandLine -and $gp.CommandLine -like '*proxy-guard.ps1*') { $isGuard = $true }
+                    elseif ([string]::IsNullOrWhiteSpace([string]$gp.CommandLine) -and $gp.Name -eq 'powershell.exe') { $isGuard = $true }
+                }
+                if ($isGuard) {
                     Stop-Process -Id $gid -Force -ErrorAction SilentlyContinue
                 }
             }
@@ -1632,25 +1696,39 @@ function Start-Guardian {
     Stop-Guardian          # 先清理上一轮残留
     $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     if (-not (Test-Path $psExe)) { $psExe = 'powershell.exe' }
+    # v3.8: 守护进程必须"没有控制台窗口".
+    # 本机默认终端是 Windows Terminal, 任何被分配控制台(哪怕 SW_HIDE)的子进程都会多开一个
+    # 终端窗口/标签 -> 用户看到"老是有弹窗". 唯一可靠的做法是 CREATE_NO_WINDOW:
+    # 子进程根本不带可显示的控制台窗口. (实测: WMI 裸创建=可见; -WindowStyle Hidden=仍多开会话;
+    # CREATE_NO_WINDOW=无窗口)
     $argList = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
                  '-File', ('"' + $guard + '"'), '-ParentPid', [string]$PID, '-Root', ('"' + [string]$script:Root + '"'))
     $gpid = 0
     $how = ''
-    # 首选: WMI 创建 -> 父进程是 WmiPrvSE, 不属于本进程的控制台, 也不在本进程的作业对象里.
-    # 这样即使看门狗被"结束进程树"/作业对象回收静默强杀, 守护仍然活着并还原系统代理.
+    # 首选: CreateProcess + CREATE_NO_WINDOW -> 绝对没有控制台窗口(不会有任何弹窗)
     try {
-        $cmdLine = ('"{0}" ' -f $psExe) + ($argList -join ' ')
-        $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
-        if ($r -and [int]$r.ReturnValue -eq 0 -and [int]$r.ProcessId -gt 0) {
-            $gpid = [int]$r.ProcessId
-            $how = 'WMI(脱离作业对象)'
-        } else {
-            Write-Log ('WMI 创建守护失败 (ReturnValue=' + $r.ReturnValue + ')') 'WARN'
-        }
+        $p = [WdSpawn]::StartNoWindow($psExe, ($argList -join ' '), $script:Root)
+        if ($p -gt 0) { $gpid = $p; $how = 'CREATE_NO_WINDOW(无控制台窗口)' }
+        else { Write-Log 'CREATE_NO_WINDOW 创建守护失败, 回退 WMI' 'WARN' }
     } catch {
-        Write-Log ('WMI 创建守护失败: ' + $_.Exception.Message) 'WARN'
+        Write-Log ('CREATE_NO_WINDOW 创建守护失败: ' + $_.Exception.Message) 'WARN'
     }
-    # 回退: 普通隐藏进程(会继承作业对象, 仅保证同一控制台关闭时仍存活)
+    # 回退: WMI 创建 -> 父进程 WmiPrvSE, 脱离进程树(但会多一个终端窗口)
+    if ($gpid -le 0) {
+        try {
+            $cmdLine = ('"{0}" ' -f $psExe) + ($argList -join ' ')
+            $r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine } -ErrorAction Stop
+            if ($r -and [int]$r.ReturnValue -eq 0 -and [int]$r.ProcessId -gt 0) {
+                $gpid = [int]$r.ProcessId
+                $how = 'WMI(脱离进程树, 可能多一个窗口)'
+            } else {
+                Write-Log ('WMI 创建守护失败 (ReturnValue=' + $r.ReturnValue + ')') 'WARN'
+            }
+        } catch {
+            Write-Log ('WMI 创建守护失败: ' + $_.Exception.Message) 'WARN'
+        }
+    }
+    # 最后回退: 普通隐藏进程
     if ($gpid -le 0) {
         try {
             $gp = Start-Process -FilePath $psExe -ArgumentList $argList -WindowStyle Hidden -PassThru
@@ -3147,6 +3225,7 @@ try {
     $script:LastGroupRefresh = Get-Date
     $script:LastLogRotate = Get-Date
     $script:LastGuardCheck = Get-Date
+    $script:GuardRespawns = 0
     Refresh-MainGroups
     while (-not $script:Stop -and -not [WdCleanup]::Requested -and -not (Test-Path $script:StopFile)) {
         $cycleStart = Get-Date
@@ -3167,7 +3246,8 @@ try {
             if (((Get-Date) - $script:LastGuardCheck).TotalSeconds -ge 60) {
                 $script:LastGuardCheck = Get-Date
                 if (-not (Test-GuardianAlive)) {
-                    Write-Log '异常退出守护已消失，重新拉起' 'WARN'
+                    $script:GuardRespawns = [int]$script:GuardRespawns + 1
+                    Write-Log ("异常退出守护已消失，重新拉起(第 {0} 次, 无窗口)" -f $script:GuardRespawns) 'WARN'
                     Start-Guardian | Out-Null
                 }
             }

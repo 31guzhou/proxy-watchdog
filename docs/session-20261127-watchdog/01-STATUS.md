@@ -146,3 +146,13 @@
 - **当前运行状态**：v3.7 在跑（脱离启动），系统代理 `127.0.0.1:17890` → Clash/奶云（US 节点），`连通 C=3/3`，`今日 C …` 记账正常。
 - **使用约定**：用户手动用 `启动看门狗.cmd`；**agent/自动化一律用 `start-detached.ps1`**，不得再从命令运行器里 `Start-Process` 启动。
 - **拉起的会话级注意**：宿主重启仍会终止"在该宿主下启动"的进程，只是现在守护能兜底、浏览器不再断网。
+---
+
+## 十三、v3.8 现状（2026-11-28 23:52）
+
+- 程序：`watchdog.ps1` **v3.8**（守护进程无窗口化）+ `proxy-guard.ps1`（修复子进程 `CreateNoWindow`）
+- **本轮问题**：任务栏出现第二个黑窗口（标题 `…\WindowsPowerShell\v1.0\powershell.exe`），且反复出现。原因 = 守护进程被 WMI 创建时系统分配了可见控制台（默认终端是 Windows Terminal），每次重建守护就弹一个。
+- **修复**：新增内联 C# `WdSpawn`（`CreateProcess + CREATE_NO_WINDOW`）用于创建守护 → 不占任何控制台窗口；修复子进程改 `CreateNoWindow`；`Stop-Guardian` 兼容"WMI 进程命令行空"的情况，避免残留守护。
+- **实测**：`OpenConsole` 计数=1、可见窗口只有 `Proxy Watchdog`、静默强杀自愈 **2.6 s** 且全程无新窗口。
+- **当前运行状态**：v3.8 在跑（脱离启动，pid 23644），系统代理 `127.0.0.1:17890` → Clash/奶云（US），`连通 C=3/3`；守护 pid=32584（无窗口）。
+- **判断"是否多开控制台"的可靠方法**：`(Get-Process OpenConsole).Count` 应为 1（WT 托管的伪控制台下 `IsWindowVisible` 不可信）。

@@ -519,3 +519,41 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - **`-WindowStyle Hidden` 不等于"没有控制台"**：它只是隐藏窗口，控制台会话照建；在 WT 默认终端下仍可能多一个窗口/标签。要真正不弹窗必须 `CREATE_NO_WINDOW`。
 - `IsWindowVisible(GetConsoleWindow())` 在 WT 托管的伪控制台下会给出误导结果；用 **`OpenConsole` 进程计数** 判断"有没有多开控制台会话"更可靠。
 - WMI 创建的进程在 `Win32_Process.CommandLine` 里可能为空字符串 → 任何"按命令行识别自己人"的逻辑都要有回退判据。
+---
+
+## 2026-11-29 14:31 「Watchdog exited … 谁触发的？」→ 看门狗与守护同时被静默杀掉（未定凶，已恢复）
+
+### 现象
+- 14:31:14 最后一行正常状态行后，日志**直接断掉**：无 `[STOP]`、无 `[STAT]`、无 `流量: 本次经中转`；控制台停在 `Watchdog exited. All child processes stopped.` + `pause`（`启动看门狗.cmd` 第 6~8 行，任何退出都会打）。
+- `state\proxy.owned` 仍在、`ProxyEnable=1` + `127.0.0.1:17890` 但 17890/17891/7897/12450 全无监听 → 浏览器死代理。
+- 守护 `guard_20261129.log` 只有 01:39:43 的启动行：**没有任何** "看门狗已正常退出" / "异常消失，检查网络是否需要修复" / "开始修复"。= 守护没走任何退出分支，是被同时杀掉。
+
+### 定位（已排除项）
+| 怀疑对象 | 证据 | 结论 |
+|---|---|---|
+| DSH 宿主重启（v3.7 那次真凶） | `DeepSeek Harness.exe` pid 31176 CreationDate = 11-28 23:52:30，全程未重启；本实例是 WMI 脱离式启动（父链 `powershell.exe(25876) <- cmd.exe(29644)`，cmd 的父 29640 已退 = `cmd /c start` 链） | 排除 |
+| 崩溃 / WER | Application 日志 13:00-15:30 无 1000/1002/1026；`Windows Error Reporting` 无记录 | 排除 |
+| 内存耗尽 | `Resource-Exhaustion-Detector` 今日无 1003（最近一次是 11-27） | 排除 |
+| 计划任务 | 14:20-14:40 只跑了 WpsUpdate + 语言同步 | 排除 |
+| 关窗 / 关终端标签 | `WindowsTerminal.exe(8900)` 与 `cmd.exe(29644)` 都还活着（窗口仍在，才显示 `Press any key`） | 排除 |
+| 优雅退出路径 | 无 `[STOP]`，`proxy.owned` 未删 → 连 Ctrl+C 的 `CancelKeyPress`（`$e.Cancel=$true` → 走正常收尾）都没发生 | 排除 |
+| 守护误判自杀 | 守护无任何日志行，且标记 PID=25876 与 `-ParentPid` 一致 | 排除 |
+
+### 现场唯一活跃的第三方
+- **Netmaker 客户端 `netclient.exe` 处于异常自愈循环**：守护进程自己每 ~70 秒执行 `cmd /c winsw restart netclient`（实证链 `netclient.exe(18252) <- cmd.exe(27580) <- winsw.exe(28596)`），WinSW 每次 `Process terminated` + `Found child process <pid> / Stopping / terminated`。
+- 14:30:34 公网 IP 变化 `183.36.237.119 → 183.36.237.247`；14:30:38 `restarting netclient due to network change`；14:31:12~15 正在 `Starting firewall… legacy Defender ACL cleanup took 2.6s / firewall FlushAll took 4.45s / WFP ACLs`，期间以每秒 5+ 个 `powershell.exe` 执行 `Get-NetFirewallRule -Group 'Netmaker-ACL' | Remove-NetFirewallRule` 等。
+- 时间上我们的两个 `powershell.exe` 正好死在这段 firewall Flush/WFP ACL 重装中间。**但没有任何直接证据**证明是它杀的（`netclient.exe` 里找不到 `taskkill`/`Stop-Process`；它杀的 "child process" 是它自己子进程）。
+
+### 结论（诚实版）
+- 定性：**外部一次性静默 `TerminateProcess`（或等价强杀）**，同一瞬间干掉看门狗 + 守护（可能还有内核），无退出事件、无崩溃记录。与 v3.7 那次同类，但这次**不是宿主进程树**的问题。
+- 未定性：**具体是哪个进程/工具**。本机没有 Sysmon，也没有开"审核进程跟踪"（4689），事后无法回溯凶手。
+- 设计缺口：守护与看门狗同为 `powershell.exe` 镜像；任何"按镜像名批量杀 powershell"或"整组强杀"都会把兜底一起带走 → 兜底对这类事件无效。
+
+### 处置
+- 用 `start-detached.ps1` 重新拉起：看门狗 pid 19032（14:57:01），守护 23388，17890/17891/7897/12450 全部监听，系统代理回到 127.0.0.1:17890，经中转 gstatic 204。
+- 遗留：旧实例的暂停窗口还在（WT pid 8900 + cmd 29644，自 01:38），按任意键/关掉即可。
+
+### 待办（需用户决定）
+1. 开一次**审核进程跟踪**（需管理员）：`auditpol /set /subcategory:"{0CCE9227-69AE-11D9-BED3-505054503030}" /success:enable`，下次同类事件在安全日志 4689 里直接点名凶手。
+2. 守护改为**非 powershell 镜像**（`csc` 编译成 `proxy-guard.exe`），可躲过"按名杀 powershell"；对整组强杀仍无解。
+3. 顺带修 `proxy-guard.ps1` 头部注释（仍写着 v3.8 的"WMI + `-WindowStyle Hidden`"，实际已是 `CREATE_NO_WINDOW`）。

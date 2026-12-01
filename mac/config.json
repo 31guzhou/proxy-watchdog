@@ -51,10 +51,10 @@
     "name": "SakuraCat",
     "app_bundle": "/Applications/SakuraCat.app",
     "app_exe": "/Applications/SakuraCat.app/Contents/MacOS/SakuraCat",
-    "core_exe": "/Applications/SakuraCat.app/Contents/Resources/binary/darwin/arm64/core",
-    "proxy_port": 7898,
-    "api_base": "http://127.0.0.1:0",
-    "api_port": 0,
+    "core_exe": "~/.config/com.vortex.helper/com.vortex.helper",
+    "proxy_port": 12450,
+    "api_base": "http://127.0.0.1:39797",
+    "api_port": 39797,
     "config_dir": "~/Library/Application Support/sakuracat"
   },
 

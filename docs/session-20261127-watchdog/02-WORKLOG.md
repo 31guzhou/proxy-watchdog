@@ -1,4 +1,4 @@
-﻿# 工作日志（时间线）
+# 工作日志（时间线）
 
 > 时间为 Asia/Shanghai，均为实际发生的操作与实测结果，未作事后美化。
 
@@ -557,3 +557,21 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 1. 开一次**审核进程跟踪**（需管理员）：`auditpol /set /subcategory:"{0CCE9227-69AE-11D9-BED3-505054503030}" /success:enable`，下次同类事件在安全日志 4689 里直接点名凶手。
 2. 守护改为**非 powershell 镜像**（`csc` 编译成 `proxy-guard.exe`），可躲过"按名杀 powershell"；对整组强杀仍无解。
 3. 顺带修 `proxy-guard.ps1` 头部注释（仍写着 v3.8 的"WMI + `-WindowStyle Hidden`"，实际已是 `CREATE_NO_WINDOW`）。
+
+## 2026-12-01 18:00 macOS 移植：mac/watchdog.py（P0+P1+P2 一次做完）
+
+### 目标与决策
+- 收到第三方评估（ADAPTATION.md / PORTING-CHECKLIST.md / config.mac.example.json）。用户决策：Python 单文件、放同一仓库 `mac/`、首版 P0+P1+P2 全做、用户可在真机 Mac 上跑命令并回贴结果。
+
+### 交付
+- `mac/watchdog.py`（2256 行）：HTTP 17890 + SOCKS5 17891 中转、探测/吞吐/真实连通性、`Update-Relay` 策略逐条移植、mihomo REST（TCP + unix socket）切节点、国别守护、`networksetup` 备份/接管/还原/死端口修复、flock 单实例、所有权标记自愈、守护子进程（`--guard`）、STOP/Q/信号退出、本机流量记账。
+- `mac/config.json`、`mac/README.md`、4 个 `.command` 入口；根 README 加 macOS 版一行；`.gitignore` 加 `__pycache__/`。
+- 提交 `6e0e277`，已推送 origin/main。
+
+### 本机验证（Windows + 打包 Python 3.12，不是 mac）
+- `py_compile` 通过；自写冒烟测试 13 项全过：中转透传/后端切换、SOCKS5 握手 + CONNECT 透传、按侧记账、配置装载、选边判定（保持偏好 / 明显更快切换 / 当前不可用回切）。
+- **未验证**：所有 macOS 专属路径（`networksetup`、`pgrep`/`ps`、unix socket、`open -a`、守护轮询）。
+
+### 待办
+1. 用户在 mac 上按 `mac/README.md` §3 逐条验收；先 `python3 watchdog.py --no-sysproxy --run-seconds 60` 干跑。
+2. SakuraCat 控制口未实测（`api_port: 0` → 该侧只选边不切节点）；抓到端口后补。

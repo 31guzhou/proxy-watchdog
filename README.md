@@ -9,7 +9,7 @@
 | 版本 / Version | Windows `watchdog.ps1` v3.8 · macOS `mac/watchdog.py` v0.1 |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
 | macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
-| Android 版 / Android port | **⚠️ 仅 PC 侧验证** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明见 [`android/README.md`](android/README.md) |
+| Android 版 / Android port | **⚠️ 真机已跑通安装·自检·dry-run（实切与 24 h 稳定性未验证）** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明、日常命令与真机故障记录见 [`android/README.md`](android/README.md) |
 | 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
 | 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
 | 程序目录 / Program dir | Windows `D:\all\1-vpn` · macOS 仓库的 `mac/` 目录（状态与日志在 `mac/state`、`mac/logs`） |
@@ -34,9 +34,16 @@
 >    curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash
 >    ```
 >
+>    raw.githubusercontent 在 Termux 里常被掐（`curl: (35)` / `(28)`），换 jsDelivr 镜像：
+>    `https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/install.sh`；
+>    完全没有外网就按 [`android/README.md`](android/README.md) 的“离线安装”拷文件。
+>
 >    安装器会修依赖、拉脚本、自检、检查控制口，然后直接开始运行（Ctrl+C 退出，**无自启**）。
 >
-> 与 Windows 版的差别：手机只有一条腿（**只有奶云，没有 Sakura 兜底**），且它不持有 VPN——VPN 由客户端持有，控制器只翻选择器。参数已按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s）。完整说明与已知限制：**[`android/README.md`](android/README.md)**。
+> 3. 日常启动：`bash ~/proxy-watchdog/start.sh`（别名 `wd`）。完整命令表、故障处理、参数说明：
+>    **[`android/README.md`](android/README.md)**。
+>
+> 与 Windows 版的差别：手机只有一条腿（**只有奶云，没有 Sakura 兜底**），且它不持有 VPN——VPN 由客户端持有，控制器只翻选择器。参数已按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s）。
 
 **目录 / Contents**
 

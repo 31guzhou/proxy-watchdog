@@ -44,8 +44,11 @@ jq   --version >/dev/null 2>&1 || die "jq 仍不可用——同上，重装 Term
 # 2) 脚本本体：watchdog.sh 总是更新；config.json 只在你没改过 / 明确要求时覆盖
 mkdir -p "$DEST"
 say "拉取最新脚本…"
-curl -fsSL -o "$DEST/watchdog.sh.new" "$REPO/watchdog.sh" || die "下载 watchdog.sh 失败（网络被挡？）"
-mv "$DEST/watchdog.sh.new" "$DEST/watchdog.sh"
+for f in watchdog.sh start.sh; do
+  curl -fsSL -o "$DEST/$f.new" "$REPO/$f" || die "下载 $f 失败（网络被挡？）"
+  mv "$DEST/$f.new" "$DEST/$f"
+done
+date +%s > "$DEST/.last_update"   # 刚拉过，start.sh 就不用再查一次更新
 
 if [ -r "$DEST/config.json" ] && jq -e . "$DEST/config.json" >/dev/null 2>&1 && [ "$FORCE_CONFIG" -eq 0 ]; then
   say "保留你现有的 config.json（要恢复默认就加 --force-config）"
@@ -75,10 +78,10 @@ case "${CODE:-000}" in
   *)   die "控制口不通：客户端 VPN 没开、外部控制没开，或端口不是 ${API##*:}（改 $DEST/config.json 的 api 后重跑）" ;;
 esac
 
-[ "$NO_RUN" -eq 1 ] && { say "已就绪（--no-run）。运行：bash $DEST/watchdog.sh"; exit 0; }
+[ "$NO_RUN" -eq 1 ] && { say "已就绪（--no-run）。以后启动：bash $DEST/start.sh"; exit 0; }
 
 say "开始运行，Ctrl+C 停止"
 if [ "${#PASS[@]}" -gt 0 ]; then
-  exec bash "$DEST/watchdog.sh" "${PASS[@]}"
+  exec bash "$DEST/start.sh" "${PASS[@]}"
 fi
-exec bash "$DEST/watchdog.sh"
+exec bash "$DEST/start.sh"

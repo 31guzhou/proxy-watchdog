@@ -53,6 +53,32 @@ curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/androi
 
 以后更新控制器，重跑同一行即可；`config.json` 默认**保留你改过的版本**。
 
+## 日常启动（一个字 / 一次点击）
+
+`install.sh` 会装好 `start.sh`：它带**单实例锁**（重复点不会跑出两个控制器互相翻）和**每周自动更新**，
+所以日常只要启动一次它。
+
+**A. 别名（0 个新 app，设置一次）**
+
+```bash
+echo "alias wd='bash ~/proxy-watchdog/start.sh'" >> ~/.bashrc
+```
+
+以后开 Termux 敲 `wd` 回车就启动，日志在窗口里（Ctrl+C 停）。
+
+**B. 桌面小组件（零输入，需要 Termux:Widget）**
+
+装 [Termux:Widget](https://github.com/termux/termux-widget/releases)（10.6 MB），然后：
+
+```bash
+mkdir -p ~/.shortcuts
+echo 'bash ~/proxy-watchdog/start.sh >> ~/proxy-watchdog/run.log 2>&1' > ~/.shortcuts/看门狗.sh
+```
+
+桌面长按 → 添加小组件 → Termux:Widget → 选「看门狗」，以后点一下图标就启动。
+注意小组件是**后台静默运行**（没有窗口），日志落在 `~/proxy-watchdog/run.log`，
+想看就 `tail -f ~/proxy-watchdog/run.log`。
+
 ## 手动跑（不用安装器）
 
 ```bash

@@ -630,3 +630,9 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 
 ### 待办
 1. 用户在手机上重跑一行命令，确认 `HTTP=200` 后自动进入运行。
+### 续（03:44）start.sh：把日常启动压到「一个字 / 一次点击」
+- `android/start.sh`：目录锁防双实例（两个控制器同时翻选择器会打架）+ 7 天自动更新（失败即用现有脚本）+ 参数透传；`install.sh` 一并安装，并在装完写 `.last_update` 避免重复拉取。
+- `android/README.md` 新增「日常启动（一个字 / 一次点击）」：别名 `wd` 与 Termux:Widget 两种用法（小组件是静默运行，日志落 `run.log`）；`.gitignore` 加 `.lock`/`.last_update`/`run.log`/`*.new`。
+- 实锤的坑：新文件 push 后 `raw.githubusercontent.com` 可能还 404 数十秒（CDN 滞后，API 已经能看到文件）。安装器只会报“下载失败”，重跑一次即可，不会装一半。
+- 本机验证：临时 HOME + 假 apt 跑通 `install.sh --once --dry-run` → 拉两个脚本、保留 config、自检 7/7、控制口 200、exec `start.sh` 起控制器；锁存在时再跑一次得到“已在运行”。
+- 未验证：Termux:Widget 在 MIUI 上的后台存活与静默日志。

@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.8 · 代理看门狗 v3.8
+# Proxy Watchdog v3.8（Windows）/ mac v0.1 · 代理看门狗
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -6,13 +6,23 @@
 
 | 项目 / Item | 值 / Value |
 |---|---|
-| 版本 / Version | v3（2026-11-27 定稿 / finalized） |
+| 版本 / Version | Windows `watchdog.ps1` v3.8 · macOS `mac/watchdog.py` v0.1 |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
-| macOS 版 / macOS port | 见 [`mac/README.md`](mac/README.md)：Python 3，同样的测速/选边策略，外壳换成 `networksetup` |
+| macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
 | 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
 | 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
-| 程序目录 / Program dir | `D:\all\1-vpn`（所有文件都在这里 / everything lives here） |
-| 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a Windows service**） |
+| 程序目录 / Program dir | Windows `D:\all\1-vpn` · macOS 仓库的 `mac/` 目录（状态与日志在 `mac/state`、`mac/logs`） |
+| 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a service**） |
+
+> **macOS 版快速上手 / macOS quick start**
+>
+> 1. Clash Verge → 设置：关 **系统代理**、关 **TUN**、关 **代理守卫**（否则和看门狗互相改写，每 10 秒一打架）；
+> 2. SakuraCat → 设置：本地代理端口从 `7897` 改成 **`12450`**（不要用 `7898`——Clash 的 `socks-port` 已占用）；
+> 3. `cd mac && chmod +x *.command`，然后双击 `启动看门狗.command`（或终端 `python3 watchdog.py`）。
+>
+> 未移植 / Not ported：`core` 模式、账号额度查询（mac 版只记本机流量）。SakuraCat 切节点依赖它的控制口
+> （默认 `39797`，换机器请先用 `lsof -nP -iTCP -sTCP:LISTEN | grep -i vortex` 复核）。
+> 完整说明、8 条验收命令、已知差异与一键回滚：**[`mac/README.md`](mac/README.md)**。
 
 **目录 / Contents**
 
@@ -817,6 +827,7 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 | 当前状态快照 / status snapshot | `D:\exper\_session_20261127_watchdog\01-STATUS.md` |
 | 待办与改进计划 / TODO & roadmap | `D:\exper\_session_20261127_watchdog\03-TODO.md` |
 | 工作日志 / work log | `D:\exper\_session_20261127_watchdog\02-WORKLOG.md` |
+| macOS 版说明 / macOS manual | `mac\README.md`（含客户端前置设置、8 条验收命令、回滚） |
 
 > 目录隔离约定：会话文档只放在 `D:\exper\_session_20261127_watchdog`，程序只放在 `D:\all\1-vpn`，两边互不污染。
 > Isolation rule: session docs live only in `D:\exper\_session_20261127_watchdog`; the program lives only in `D:\all\1-vpn`.
@@ -1010,6 +1021,7 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| mac v0.1 | **macOS 移植（真机实测）**：`mac/watchdog.py` 单文件 Python 3，零第三方依赖。保留测量与选边策略（`Update-Relay` 逐条移植、真实连通性、自适应阈值、出口国别），外壳改为 `networksetup` 接管系统代理 + `signals`/`start_new_session` 退出语义 + `pgrep`/`ps` 认进程 + `lsof` 清残留口；Clash 控制口支持 **unix socket**（service 模式 TCP 9097 不监听）。守护用 `--guard` 子进程（每秒盯父进程 + 所有权标记），被强杀 2 秒内还原代理。**PR #1 真机修复**：退出还原清掉残留 `Server 127.0.0.1`、bypass 只在备份非空时写回（写空列表不可逆）、PAC 纳入备份/接管/还原、启动失败退避、`wait_side_ports` 可 Ctrl-C 打断、`.command` 加执行位并自动探测 `python3`、SakuraCat 端口 `12450`/API `39797`/内核 helper 路径对齐。合并后跟进：每轮校验 PAC 必须关闭；系统代理备份按 `sysproxy.services` 取服务。未验证：SakuraCat 侧切节点（上游 502）、睡眠唤醒、多网卡 |
 | v3.8 | **守护进程无窗口化，彻底消除"多一个黑窗口"**：v3.7 改用 WMI 创建守护时没带窗口标志 → 系统为它分配控制台；本机默认终端是 Windows Terminal，于是任务栏多出第二个黑窗口（标题 `…\WindowsPowerShell\v1.0\powershell.exe`），且守护每被重建一次就再弹一个（看门狗每分钟巡检会重建）。实测对比三种创建方式：WMI 裸创建=窗口可见、`-WindowStyle Hidden`=仍多开一个控制台会话、**`CREATE_NO_WINDOW`=无控制台窗口**。修复：新增内联 C# `WdSpawn`（`CreateProcess` + `CREATE_NO_WINDOW`），守护重启也用它创建；`proxy-guard.ps1` 里的修复子进程改用 `ProcessStartInfo.CreateNoWindow` 启动（否则修复时会弹一次窗）；顺带修 `Stop-Guardian` 对 WMI 创建进程（命令行为空）识别不到、导致残留守护的问题。验证：`OpenConsole` 计数=1、可见窗口只有 `Proxy Watchdog`、静默强杀自愈 **2.6 s** 且全程无新窗口 |
 | v3.7 | **静默强杀兜底**：定位到 2026-11-28 23:15:5x 那次"浏览器又报代理有问题"的真因——看门狗是从 DSH（命令运行器）里用 `Start-Process` 启动的，宿主在 23:16:08 重启时把整棵进程树**静默终止**（日志凭空断掉、无 `[STOP]`/`[STAT]`，关窗处理器没机会跑），注册表残留 `ProxyEnable=1` + `127.0.0.1:17890` 死端口。修复：① 异常退出守护改用 **WMI 创建**（父进程 `WmiPrvSE.exe`），不再属于看门狗进程树，宿主重启也能存活并还原代理；② 主循环每分钟**巡检守护**，被杀即重新拉起；③ 启动时打印**进程父链**并在自动化宿主下告警；④ 新增 `start-detached.ps1`（WMI 拉起的脱离式启动，自动化专用）；⑤ README 增加"宿主重启导致代理坏"的症状行与硬规则。实测：静默强杀后 **3.16 s** 自愈完成（代理还原 + 内核/端口清理 + 状态清空）。另修复：改文件后忘记补 BOM 导致 `-RepairNetwork` 解析失败（守护修复退出码 1）——BOM 必须**最后一次**写 |
 | v3.6 | **流量查询与记账**：① 中转层按后端分侧累计上下行字节（零额外流量），状态行加 `今日 C …/ S …`，退出写 `流量: 本次经中转 …`，每 60 秒原子落盘 `state\traffic.json`（今日 + 累计，强杀最多丢 1 分钟）；② 新增 `查流量.cmd` / `traffic.ps1`：一次输出**账号额度**（奶云走订阅响应头；SakuraCat 走面板 `/api/user/getSubscribe`，失败回退订阅头）与**本机记账**；③ **脱敏**：`config.json` 改用 `%APPDATA%` 环境变量（不再含本机用户名），订阅地址/面板 token 只存 `state\quota_sources.json`（gitignored），工具输出只显示域名；README 新增脱敏硬规则与提交前自检；核查 14 个历史提交均无凭据泄露。踩坑：机场按 User-Agent 校验（非 `clash-verge/*` 直接 404） |
@@ -1024,4 +1036,4 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 ---
 
-*文档版本 / Doc version: 2026-11-28 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.8*
+*文档版本 / Doc version: 2026-12-01 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.8 · `mac/watchdog.py` v0.1*

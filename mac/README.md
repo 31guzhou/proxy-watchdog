@@ -82,6 +82,7 @@ curl --unix-socket /var/run/clash-verge-service/users/501/verge-mihomo.sock http
   （写空列表会变成"一个空条目"，`networksetup` 清不掉，实测不可逆）。
 - **PAC（自动代理配置）**：接管时会备份并临时关闭（`-getautoproxyurl` / `-setautoproxystate`），
   退出按备份还原状态。PAC 优先级高于固定代理，不关会让部分程序绕过中转口。
+  运行期间每轮还会校验 PAC 是否被客户端重新打开，开了就纠正（日志 `检测到系统代理被改动`）。
 - `launch_mode`：mac 上只支持 `gui`（让 App 自己带内核；core 模式相关代码未移植）。
 - `geo.avoid_domestic_exit`：另一侧出口被判为国内时，当前侧可用就不切过去。
 

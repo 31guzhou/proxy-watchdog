@@ -26,14 +26,34 @@
    - 地址 `127.0.0.1:9090`（不同客户端默认端口可能不同，改 `config.json` 的 `api`）
    - 设置一个 secret（可留空）
    - 记下**混合端口**，默认 `7890`（改 `config.json` 的 `mixed_port`）
-4. 装 Termux（F-Droid 或 GitHub 版），执行 `pkg update && pkg install curl jq`。
-5. 把本目录两个文件拷进 Termux 的 `~/proxy-watchdog/`：
-   - 有 USB 线：手机选「文件传输」，直接从 PC 拖进手机存储，再在 Termux 里 `cp /sdcard/Download/... ~/proxy-watchdog/`
-   - 没有：Termux 里 `cat > config.json` 手打一份也行。
+4. 装 Termux（F-Droid 或 GitHub 版），先把软件源换成国内镜像：`termux-change-repo` → **Mirrors in China**。
+5. 剩下的不再手动拷文件——用下一节那条命令。
 
 ---
 
-## 跑
+## 跑（一条命令）
+
+在 Termux 里只敲这一行：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash
+```
+
+它自动完成：检查/修复 `curl` 与 `jq`（含 Termux 那个 openssl 链接坑，只在缺的时候才动 `apt`）→ 从仓库拉最新
+`watchdog.sh` → 跑 7 条自检 → 按 `config.json` 里的 `api` 检查客户端控制口 → 直接开始运行。
+任何一步失败都只打一行带原因的信息然后退出，不会装一半。
+
+参数透传（`-s --` 之后的内容会转给 `watchdog.sh`）：
+
+```bash
+... | bash -s -- --no-run           # 只安装，不运行
+... | bash -s -- --once --dry-run   # 跑一轮干跑再退出
+... | bash -s -- --force-config     # 用仓库默认的 config.json 覆盖你改过的
+```
+
+以后更新控制器，重跑同一行即可；`config.json` 默认**保留你改过的版本**。
+
+## 手动跑（不用安装器）
 
 ```bash
 cd ~/proxy-watchdog

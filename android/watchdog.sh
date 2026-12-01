@@ -69,7 +69,7 @@ AUTH=()
 
 log() { printf '[%s] %s\n' "$(date +%H:%M:%S)" "$*"; }
 enc() { jq -rn --arg s "$1" '$s|@uri'; }
-api() { curl -sS --max-time 6 "${AUTH[@]}" "$@" 2>/dev/null; }
+api() { curl -sS --noproxy '*' --max-time 6 "${AUTH[@]}" "$@" 2>/dev/null; }
 
 # 判定：先看死没死，再看冷却，最后才比吞吐。margin 用 awk 比，避免 bash 浮点。
 faster() { awk -v b="$1" -v c="$2" -v m="$3" 'BEGIN{exit !(b >= c*m)}'; }

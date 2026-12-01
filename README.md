@@ -28,8 +28,13 @@
 > **Android 版快速上手 / Android quick start**
 >
 > 1. 手机装 **Clash Meta for Android** 或 **FlClash**，导入奶云订阅，打开“外部控制”（`127.0.0.1:9090` + secret）；
-> 2. 装 Termux：`pkg install curl jq`，把 `android/` 两个文件拷进 `~/proxy-watchdog/`；
-> 3. `bash watchdog.sh --dry-run` 先观察几轮，再 `bash watchdog.sh` 实跑（Ctrl+C 退出，**无自启**）。
+> 2. 装 Termux（`termux-change-repo` → Mirrors in China），然后把下面这行贴进去：
+>
+>    ```bash
+>    curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash
+>    ```
+>
+>    安装器会修依赖、拉脚本、自检、检查控制口，然后直接开始运行（Ctrl+C 退出，**无自启**）。
 >
 > 与 Windows 版的差别：手机只有一条腿（**只有奶云，没有 Sakura 兜底**），且它不持有 VPN——VPN 由客户端持有，控制器只翻选择器。参数已按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s）。完整说明与已知限制：**[`android/README.md`](android/README.md)**。
 

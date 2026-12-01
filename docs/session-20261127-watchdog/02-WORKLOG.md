@@ -611,3 +611,22 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 ### 待办
 1. 用户在 Redmi 上按 `android/README.md` 先 `--dry-run` 两轮再实跑，把端口/组名差异回填 `config.json`。
 2. 真机跑一周后再定 `min_kbs` / `margin`（纸面推算不作数）。
+## 2026-12-02 03:35 Android 一键安装器 android/install.sh（把手机端十来步压成一行）
+
+### 目标与决定
+- 用户反馈：装手机版要反复截图回话，太麻烦。根因是 agent 没有到手机的通路（只有 MTP 能传文件），每步都得人肉回报。
+- 决定：先把剩余动作压成一条命令（A 案）；adb 远程接管（B 案）留给用户决定，未实施。
+
+### 交付
+- `android/install.sh`：检查/修复 curl+jq（apt 分支只在缺时走，正常不碰系统包）→ 拉 `watchdog.sh`（`config.json` 默认保留用户改动，`--force-config` 才覆盖）→ 跑自检 → 按 `config.json` 的 `api` 查控制口（200 过 / 401 提示建 `.secret` / 其它报端口不通）→ exec 运行。`--no-run` 只装不跑，其余参数透传。
+- 控制口地址不再写死 9090；`watchdog.sh` 的 API 调用与安装器检查都加 `--noproxy '*'`，避免环境里的 `http_proxy` 把 127.0.0.1 请求也代理走。
+- `android/README.md` 新增“跑（一条命令）”，原手动流程降级为备选；根 README 的 Android 快速上手换成一行安装器。
+
+### 本机验证（模拟 Termux，非真机）
+- `bash -n` 通过。
+- 假 apt + 临时 HOME 跑通：拉取、写 config、自检 7/7、控制口 200、参数透传 `--once --dry-run` 并成功进入控制器（打印决策行）。
+- 依赖缺失分支：PATH 去掉 jq → 进 apt 分支 → 提示“jq 仍不可用”并退出（符合预期）。
+- **未验证**：真机上 `curl | bash` 的完整链路（Termux 里 GitHub raw 可达性、apt 分支耗时）。
+
+### 待办
+1. 用户在手机上重跑一行命令，确认 `HTTP=200` 后自动进入运行。

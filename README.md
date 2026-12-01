@@ -9,6 +9,7 @@
 | 版本 / Version | Windows `watchdog.ps1` v3.8 · macOS `mac/watchdog.py` v0.1 |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
 | macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
+| Android 版 / Android port | **⚠️ 仅 PC 侧验证** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明见 [`android/README.md`](android/README.md) |
 | 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
 | 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
 | 程序目录 / Program dir | Windows `D:\all\1-vpn` · macOS 仓库的 `mac/` 目录（状态与日志在 `mac/state`、`mac/logs`） |
@@ -23,6 +24,14 @@
 > 未移植 / Not ported：`core` 模式、账号额度查询（mac 版只记本机流量）。SakuraCat 切节点依赖它的控制口
 > （默认 `39797`，换机器请先用 `lsof -nP -iTCP -sTCP:LISTEN | grep -i vortex` 复核）。
 > 完整说明、8 条验收命令、已知差异与一键回滚：**[`mac/README.md`](mac/README.md)**。
+
+> **Android 版快速上手 / Android quick start**
+>
+> 1. 手机装 **Clash Meta for Android** 或 **FlClash**，导入奶云订阅，打开“外部控制”（`127.0.0.1:9090` + secret）；
+> 2. 装 Termux：`pkg install curl jq`，把 `android/` 两个文件拷进 `~/proxy-watchdog/`；
+> 3. `bash watchdog.sh --dry-run` 先观察几轮，再 `bash watchdog.sh` 实跑（Ctrl+C 退出，**无自启**）。
+>
+> 与 Windows 版的差别：手机只有一条腿（**只有奶云，没有 Sakura 兜底**），且它不持有 VPN——VPN 由客户端持有，控制器只翻选择器。参数已按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s）。完整说明与已知限制：**[`android/README.md`](android/README.md)**。
 
 **目录 / Contents**
 

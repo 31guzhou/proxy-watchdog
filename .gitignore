@@ -28,3 +28,9 @@ __pycache__/
 Thumbs.db
 desktop.ini
 $RECYCLE.BIN/
+
+# Android 控制器的运行时状态与 secret / Android controller runtime state
+android/.state
+android/.state.tmp
+android/.secret
+android/logs/

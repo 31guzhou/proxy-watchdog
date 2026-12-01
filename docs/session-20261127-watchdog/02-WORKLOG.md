@@ -589,3 +589,25 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
   - SakuraCat 按真机对齐：`proxy_port 12450`、`api_port 39797`（`-ext-ctl`）、`core_exe` 指向 `~/.config/com.vortex.helper/com.vortex.helper`。
 - 合并后补两处（本机已过编译+冒烟）：`proxy_current_ok` 增加"PAC 必须关闭"校验；系统代理备份改用 `target_services()`，与 `sysproxy.services` 配置保持一致。
 - 真机结论（贡献者，macBook Air / macOS 15.7.4 arm64）：还原前后逐字节一致、强杀后守护 2s 内还原、`WARN=0 ERROR=0`；未验证：Sakura 侧切节点（上游 502）、睡眠唤醒、多网卡。
+
+## 2026-12-02 02:40 Android 控制器（android/watchdog.sh）：只奶云、无 APK、无 root
+
+### 目标与决定
+- 用户要“手机上像 PC 一样自动选最快的节点”，随后把范围收窄成“只做奶云内部切换”，并明确指出订阅自带的 `自动选择(url-test)` 判据太垃圾（300 s 才测、只测 204、无吞吐、无冷却、容差 50 ms 乱翻）。
+- 决定：不写 APK。现成 mihomo 客户端持有 VPN，Termux 里一个 shell 控制器通过 Clash API 复刻我们的判据。Android 只有一个 VpnService 槽位，PC 上“双内核 + 中转”的结构在手机上不成立。
+
+### 交付
+- `android/watchdog.sh`（267 行）：批量延迟（`/group/:name/delay`）→ 候选快 1.5 倍才花流量测吞吐（200 KB range 探针）→ margin 2.0 / 确认 3 轮 / 冷却 600 s / min_kbs 50 / 连续 2 轮超时强切；手点节点后让位 30 分钟；当前选择是分组则直接接管。
+- `android/config.json`（只有阈值，无凭证）、`android/README.md`（前提/三步/参数/日志/限制）。
+- 根 `README.md` 加 Android 行 + 快速上手块；`.gitignore` 加 `android/.state`、`.state.tmp`、`.secret`、`logs/`。
+
+### 本机验证（PC 的 mihomo，不是手机）
+- `bash -n` 通过；`--self-test` 7/7（差 2 倍才切、确认轮数、冷却、吞吐为 0、连续超时、绝对低速线）。
+- 对 9097 真实 API 跑 `--once --dry-run`：配置读取、Bearer 鉴权、批量延迟（含 emoji 节点名）、当前节点定位、手动让位分支均正常；连跑两次无状态残留错误。
+- 修掉一个 Windows 侧才暴露的问题：`jq -r` 的 `@tsv` 空字段被 `read` 当空白吃掉 + 输出带 CRLF → `[: : integer expected`；改成“一行一值 + `tr -d '\r'`”。
+- 200 KB range 探针实测 `size_download=200000`，算法得 83 KB/s（当前节点）；证明 `-r 0-199999` 被服务端接受、`3×` 上限不会误丢。
+- **未验证**：手机上客户端差异（控制口默认 9090、secret、`/group/:name/delay` 是否都支持）、MIUI 后台存活。
+
+### 待办
+1. 用户在 Redmi 上按 `android/README.md` 先 `--dry-run` 两轮再实跑，把端口/组名差异回填 `config.json`。
+2. 真机跑一周后再定 `min_kbs` / `margin`（纸面推算不作数）。

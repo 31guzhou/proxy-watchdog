@@ -7,6 +7,9 @@
       - 需要时用户自己启动看门狗后执行（示例，勿主动执行）：
         `aria2c -x16 -s16 -k4M -c --all-proxy=http://127.0.0.1:17890 --file-allocation=none -d D:\exper -o videos.zip "<drive 直链>"`
 
+- [ ] **Google AI 锁区（账号侧，与看门狗无关）**：登录 Gemini 报「不支持你所在的地区」，无痕可进 → 账号关联地区问题，代理侧已排除。
+      处理路径与证据记录在本地 `D:\exper\_notes\2026-12-02-google-gemini-region-TODO.md`（未入库）；执行时再决定。
+
 ## P1 — 稳定性验证（建议补做，不改代码）
 
 - [ ] **24 小时 soak test**：观察内存/句柄是否增长、日志轮转是否正常、是否有周期性抖动

@@ -394,8 +394,10 @@ def proxy_restore(backup):
 
 
 def proxy_current_ok(relay_port, socks_port):
-    """当前系统代理是否指向中转口(只看启用态与地址, 不看 bypass)."""
+    """当前系统代理是否指向中转口(忽略 bypass); PAC 必须关闭, 它优先级更高会绕过中转."""
     for svc in target_services():
+        if get_pac(svc)['enabled']:
+            return False
         for kind, port in (('web', relay_port), ('secure', relay_port), ('socks', socks_port)):
             cur = get_proxy(svc, kind)
             if not cur['enabled'] or cur['server'] != '127.0.0.1' or cur['port'] != port:
@@ -1936,7 +1938,7 @@ def run_watchdog(args):
 
         # 2) 备份系统代理
         if CFG['takeover'] and HAVE_NETWORKSETUP and not os.path.exists(CFG['backup_file']):
-            backup = read_all(list_services())
+            backup = read_all(target_services())
             atomic_write(CFG['backup_file'], json.dumps(backup, ensure_ascii=False))
             write_log('已备份当前系统代理(%d 个网络服务)' % len(backup), 'INFO')
 

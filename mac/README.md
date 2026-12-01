@@ -115,11 +115,11 @@ curl -sI http://www.baidu.com | head -1
 
 ## 9. 已验证 / 未验证
 
-已在 macBook Air（macOS 15.7.4 arm64）实测：中转 17890/17891、系统代理接管与还原（含 PAC/bypass，
+本轮由贡献者在 macBook Air（macOS 15.7.4 arm64）实测：中转 17890/17891、系统代理接管与还原（含 PAC/bypass，
 启动前后逐字节一致）、强杀后守护 2s 内还原、`--stop` / `--traffic` / `--repair-network`、双侧测速与选边、
 节点轮换、出口国别、本机流量记账。
 未验证：SakuraCat 侧的节点切换（本次运行期间其上游 502，只验证了降级）、睡眠唤醒后的重新接管、
 多网卡（本机只有 Wi-Fi 与 Thunderbolt Bridge）。
-- SakuraCat API 端口已实测为 39797（重启后不变），见 §5；`allow-lan` 默认 **true**（代理监听 `*:12450`），
+- SakuraCat API 端口实测为 39797（重启后不变），见 §5；`allow-lan` 默认 **true**（代理监听 `*:12450`），
   在公共 Wi-Fi 上建议在 App 设置里关掉"允许局域网连接"。
 - 守护进程用 `kill -0` 等价物（`ps -p ... -o stat=`）判断父进程，僵尸进程按已死处理。

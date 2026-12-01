@@ -575,3 +575,17 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 ### 待办
 1. 用户在 mac 上按 `mac/README.md` §3 逐条验收；先 `python3 watchdog.py --no-sysproxy --run-seconds 60` 干跑。
 2. SakuraCat 控制口未实测（`api_port: 0` → 该侧只选边不切节点）；抓到端口后补。
+
+## 2026-12-01 20:00 审 PR #1 并合并：mac 版真机修复（外部贡献者 `3332926041-ctrl`）
+
+- 审法：diff 只动 `mac/`（7 文件，+190/−31），无新增依赖、无外网调用、无凭据；base 是我们的 `df34fd2`，`mergeable=CLEAN`。
+- 合并前本地 checkout `pr1`：`py_compile` 通过、13 项冒烟全过；随后 squash 合并为 `eb09199` 并推回 main。
+- 采纳的修复（均合理，且多数对应我上一轮标"未验证/不确定"的点）：
+  - 退出还原：原值为空时先 `-setwebproxy <svc> "" 0` 再关，清掉残留的 `Server 127.0.0.1 Port 17890`；
+  - bypass 只在备份非空时写回（实测写空列表会变成"一个空条目"，networksetup 清不掉）；
+  - PAC 纳入备份/接管/还原（PAC 优先级高于固定代理，不关会让部分程序绕过中转口）；
+  - 启动失败退避 30/60/120/240/300s，连续 5 次暂停；`wait_side_ports` 可被 Ctrl-C 打断；
+  - `.command` 加执行位（644→755）+ 自动探测 python3，修"双击打不开/一闪而过"；
+  - SakuraCat 按真机对齐：`proxy_port 12450`、`api_port 39797`（`-ext-ctl`）、`core_exe` 指向 `~/.config/com.vortex.helper/com.vortex.helper`。
+- 合并后补两处（本机已过编译+冒烟）：`proxy_current_ok` 增加"PAC 必须关闭"校验；系统代理备份改用 `target_services()`，与 `sysproxy.services` 配置保持一致。
+- 真机结论（贡献者，macBook Air / macOS 15.7.4 arm64）：还原前后逐字节一致、强杀后守护 2s 内还原、`WARN=0 ERROR=0`；未验证：Sakura 侧切节点（上游 502）、睡眠唤醒、多网卡。

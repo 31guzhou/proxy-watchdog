@@ -8,6 +8,7 @@
 |---|---|
 | 版本 / Version | v3（2026-11-27 定稿 / finalized） |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
+| macOS 版 / macOS port | 见 [`mac/README.md`](mac/README.md)：Python 3，同样的测速/选边策略，外壳换成 `networksetup` |
 | 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
 | 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
 | 程序目录 / Program dir | `D:\all\1-vpn`（所有文件都在这里 / everything lives here） |

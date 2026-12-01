@@ -18,6 +18,10 @@ state/
 *.log.1
 *.old
 
+# Python (mac 版)
+__pycache__/
+*.pyc
+
 # 编辑器 / 系统杂物 / editor and OS junk
 .vscode/
 .idea/

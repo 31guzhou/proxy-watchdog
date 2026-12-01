@@ -1,0 +1,96 @@
+{
+  "_comment": "macOS 版配置。字段与 Windows 版兼容，新增 api_unix / sysproxy / app_bundle。路径按本机实测填写，换机器请核对。",
+  "interval_seconds": 10,
+  "relay_port": 17890,
+  "socks_port": 17891,
+
+  "speed": {
+    "probe_url": "http://www.gstatic.com/generate_204",
+    "probe_timeout_ms": 4000,
+    "urls": [
+      "https://proof.ovh.net/files/10Mb.dat",
+      "https://ash-speed.hetzner.com/100MB.bin"
+    ],
+    "max_bytes": 200000,
+    "timeout_ms": 7000,
+    "min_kbs": 20,
+    "throughput_every_seconds": 120,
+    "throughput_min_gap_seconds": 60
+  },
+
+  "switch": {
+    "fail_cycles_to_switch_relay": 2,
+    "relay_margin": 1.5,
+    "relay_confirm_cycles": 2,
+    "node_fail_cycles": 3,
+    "node_cooldown_seconds": 300,
+    "node_min_interval_seconds": 30,
+    "delay_timeout_ms": 2500,
+    "delay_workers": 16,
+    "delay_url": "http://www.gstatic.com/generate_204",
+    "side_restart_cooldown_seconds": 60,
+    "max_side_restarts": 3
+  },
+
+  "clash": {
+    "name": "Clash Verge",
+    "app_bundle": "/Applications/Clash Verge.app",
+    "app_exe": "/Applications/Clash Verge.app/Contents/MacOS/clash-verge",
+    "core_exe": "/Library/Application Support/clash-verge-service/cores/verge-mihomo",
+    "proxy_port": 7897,
+    "api_base": "http://127.0.0.1:9097",
+    "api_port": 9097,
+    "api_unix": "/var/run/clash-verge-service/users/501/verge-mihomo.sock",
+    "secret": "",
+    "config_dir": "~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev",
+    "verge_yaml": "~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/verge.yaml",
+    "clash_yaml": "~/Library/Application Support/io.github.clash-verge-rev.clash-verge-rev/config.yaml"
+  },
+
+  "sakura": {
+    "name": "SakuraCat",
+    "app_bundle": "/Applications/SakuraCat.app",
+    "app_exe": "/Applications/SakuraCat.app/Contents/MacOS/SakuraCat",
+    "core_exe": "/Applications/SakuraCat.app/Contents/Resources/binary/darwin/arm64/core",
+    "proxy_port": 7898,
+    "api_base": "http://127.0.0.1:0",
+    "api_port": 0,
+    "config_dir": "~/Library/Application Support/sakuracat"
+  },
+
+  "prefer": {
+    "side": "clash",
+    "stickiness": 1.25,
+    "return_ratio": 0.8
+  },
+
+  "health": {
+    "enabled": true,
+    "every_seconds": 30,
+    "min_gap_seconds": 12,
+    "timeout_ms": 3500,
+    "min_ok_ratio": 0.6,
+    "urls": [
+      "http://www.gstatic.com/generate_204",
+      "https://www.baidu.com/",
+      "https://www.bing.com/"
+    ]
+  },
+
+  "geo": {
+    "enabled": true,
+    "check_every_seconds": 600,
+    "api": "http://ip-api.com/json/?lang=zh-CN",
+    "domestic_countries": ["CN"],
+    "avoid_domestic_exit": true,
+    "domestic_nodes": [],
+    "show_in_status": true
+  },
+
+  "sysproxy": {
+    "services": "auto",
+    "bypass": ""
+  },
+
+  "launch_mode": "gui"
+}

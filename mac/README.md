@@ -76,7 +76,12 @@ curl --unix-socket /var/run/clash-verge-service/users/501/verge-mihomo.sock http
   填 0 则降级为"只参与选边"。注意：**App 启动后要在界面里点"连接"**，否则 core 在跑但出口 502。
 - `sakura.core_exe`：真实内核是上面那个 helper（不是 App 包里 `Resources/binary/darwin/arm64/core`），
   App 被强杀后 helper 约 6 秒自行退出；若残留，看门狗按此路径清理。
-- `sysproxy.bypass`：默认空串 = 不动系统的 bypass 列表。填了才会设置，退出时尝试清空。
+- `sysproxy.services`：`"auto"`（默认）= 所有启用的网络服务；也可写 `"Wi-Fi"` 或
+  `["Wi-Fi","Thunderbolt Bridge"]`。写了但不存在/已禁用的服务会被忽略（日志提示一次）。
+- `sysproxy.bypass`：默认空串 = 不动系统的 bypass 列表；填了才设置。退出时**只有备份里原本非空才写回**
+  （写空列表会变成"一个空条目"，`networksetup` 清不掉，实测不可逆）。
+- **PAC（自动代理配置）**：接管时会备份并临时关闭（`-getautoproxyurl` / `-setautoproxystate`），
+  退出按备份还原状态。PAC 优先级高于固定代理，不关会让部分程序绕过中转口。
 - `launch_mode`：mac 上只支持 `gui`（让 App 自己带内核；core 模式相关代码未移植）。
 - `geo.avoid_domestic_exit`：另一侧出口被判为国内时，当前侧可用就不切过去。
 
@@ -108,9 +113,13 @@ done
 curl -sI http://www.baidu.com | head -1
 ```
 
-## 9. 未验证项（首次上机请按第 3 节逐条确认）
+## 9. 已验证 / 未验证
 
-- 未在真机跑过；`networksetup` 的三项读取/还原按 macOS 15 行为实现，首次请对比"启动前后逐字一致"。
+已在 macBook Air（macOS 15.7.4 arm64）实测：中转 17890/17891、系统代理接管与还原（含 PAC/bypass，
+启动前后逐字节一致）、强杀后守护 2s 内还原、`--stop` / `--traffic` / `--repair-network`、双侧测速与选边、
+节点轮换、出口国别、本机流量记账。
+未验证：SakuraCat 侧的节点切换（本次运行期间其上游 502，只验证了降级）、睡眠唤醒后的重新接管、
+多网卡（本机只有 Wi-Fi 与 Thunderbolt Bridge）。
 - SakuraCat API 端口已实测为 39797（重启后不变），见 §5；`allow-lan` 默认 **true**（代理监听 `*:12450`），
   在公共 Wi-Fi 上建议在 App 设置里关掉"允许局域网连接"。
 - 守护进程用 `kill -0` 等价物（`ps -p ... -o stat=`）判断父进程，僵尸进程按已死处理。

@@ -230,6 +230,28 @@ def list_services():
     return services
 
 
+def target_services():
+    """按 config.sysproxy.services 挑网络服务.
+
+    "auto"(默认) = 所有启用项; 也可以写 "Wi-Fi" 或 ["Wi-Fi", "Thunderbolt Bridge"].
+    配置里写了但不存在/已禁用的服务会被忽略(只提示一次).
+    """
+    enabled = list_services()
+    want = CFG.get('sysproxy_services') or 'auto'
+    if isinstance(want, str):
+        want = [x.strip() for x in want.split(',') if x.strip()]
+    names = [str(x) for x in (want or []) if str(x).strip() and str(x).strip() != 'auto']
+    if not names:
+        return enabled
+    missing = [s for s in names if s not in enabled]
+    if missing and not G.get('svc_warned'):
+        G['svc_warned'] = True
+        write_log('config.json 的 sysproxy.services 里这些服务不存在或已禁用，已忽略: %s'
+                  % ', '.join(missing), 'WARN')
+    picked = [s for s in names if s in enabled]
+    return picked or enabled
+
+
 def _parse_proxy(out):
     d = {'enabled': False, 'server': '', 'port': 0}
     for line in out.splitlines():
@@ -266,14 +288,33 @@ def get_bypass(svc):
     return [x.strip() for x in out.splitlines() if x.strip()]
 
 
+def get_pac(svc):
+    """PAC(/AutoConfigURL): {'enabled': bool, 'url': str}."""
+    rc, out, _ = run_cmd(['networksetup', '-getautoproxyurl', svc])
+    d = {'enabled': False, 'url': ''}
+    if rc != 0:
+        return d
+    for line in out.splitlines():
+        if ':' not in line:
+            continue
+        k, v = line.split(':', 1)
+        k, v = k.strip(), v.strip()
+        if k == 'Enabled':
+            d['enabled'] = v.lower().startswith('y')
+        elif k == 'URL':
+            d['url'] = v
+    return d
+
+
 def read_all(services):
-    """{svc: {web, secure, socks, bypass}}"""
+    """{svc: {web, secure, socks, bypass, pac}}"""
     snap = {}
     for svc in services:
         snap[svc] = {'web': get_proxy(svc, 'web'),
                      'secure': get_proxy(svc, 'secure'),
                      'socks': get_proxy(svc, 'socks'),
-                     'bypass': get_bypass(svc)}
+                     'bypass': get_bypass(svc),
+                     'pac': get_pac(svc)}
     return snap
 
 
@@ -293,13 +334,23 @@ def _set_bypass(svc, domains):
     run_cmd(['networksetup', '-setproxybypassdomains', svc] + (list(domains) or ['']))
 
 
+def _set_pac_url(svc, url):
+    run_cmd(['networksetup', '-setautoproxyurl', svc, url])
+
+
+def _set_pac_state(svc, on):
+    run_cmd(['networksetup', '-setautoproxystate', svc, 'on' if on else 'off'])
+
+
 def proxy_takeover(relay_port, socks_port, bypass):
-    services = list_services()
+    services = target_services()
     for svc in services:
         _set_proxy(svc, 'web', '127.0.0.1', relay_port)
         _set_proxy(svc, 'secure', '127.0.0.1', relay_port)
         _set_proxy(svc, 'socks', '127.0.0.1', socks_port)
         # -setwebproxy/-setsecurewebproxy/-setsocksfirewallproxy 本身就会打开开关
+        # PAC 优先级高于固定代理, 不关掉的话部分程序会绕过我们的中转口
+        _set_pac_state(svc, False)
         if bypass:
             _set_bypass(svc, bypass)
     return services
@@ -309,7 +360,7 @@ def proxy_restore(backup):
     """按备份逐服务还原; 备份里没有的服务一律关掉."""
     if not backup:
         return '无备份可还原'
-    services = set(list_services()) | set(backup.keys())
+    services = set(target_services()) | set(backup.keys())
     for svc in sorted(services):
         rec = backup.get(svc)
         if not rec:
@@ -333,12 +384,18 @@ def proxy_restore(backup):
         # 而 networksetup 没有任何办法把这个空条目再清掉(实测).
         if rec.get('bypass'):
             _set_bypass(svc, rec.get('bypass'))
+        # PAC 也按备份还原(老备份里没有 pac 字段就跳过)
+        pac = rec.get('pac')
+        if pac:
+            if pac.get('url'):
+                _set_pac_url(svc, pac['url'])
+            _set_pac_state(svc, bool(pac.get('enabled')))
     return '已按备份还原 %d 个网络服务' % len(backup)
 
 
 def proxy_current_ok(relay_port, socks_port):
     """当前系统代理是否指向中转口(只看启用态与地址, 不看 bypass)."""
-    for svc in list_services():
+    for svc in target_services():
         for kind, port in (('web', relay_port), ('secure', relay_port), ('socks', socks_port)):
             cur = get_proxy(svc, kind)
             if not cur['enabled'] or cur['server'] != '127.0.0.1' or cur['port'] != port:
@@ -349,7 +406,7 @@ def proxy_current_ok(relay_port, socks_port):
 def proxy_repair_dead():
     """启动兜底: 系统代理指向本机但端口不监听(上次崩溃残留) -> 关掉, 保证能上网."""
     fixed = 0
-    for svc in list_services():
+    for svc in target_services():
         for kind in ('web', 'secure', 'socks'):
             cur = get_proxy(svc, kind)
             if not cur['enabled']:
@@ -2193,7 +2250,9 @@ def run_watchdog(args):
 
 # ---------------------------------------------------------------- 子命令
 def cmd_repair(root):
+    global CFG
     cfg = build_cfg(load_json(os.path.join(root, 'config.json'), {}), root)
+    CFG = cfg
     backup = load_json(cfg['backup_file'], {}) or {}
     if not backup:
         marker = read_marker(cfg['marker_file']) or {}
@@ -2232,7 +2291,9 @@ def instance_running(lock_file):
 
 
 def cmd_stop(root):
+    global CFG
     cfg = build_cfg(load_json(os.path.join(root, 'config.json'), {}), root)
+    CFG = cfg
     running = instance_running(cfg['lock_file'])
     running = True if running is None else running
     if running:
@@ -2258,8 +2319,15 @@ def cmd_stop(root):
             pass
     if HAVE_NETWORKSETUP:
         backup = load_json(cfg['backup_file'], {}) or {}
-        print(proxy_restore(backup))
-        print(proxy_repair_dead())
+        if backup:
+            print(proxy_restore(backup))
+            print(proxy_repair_dead())
+        elif os.path.exists(cfg['marker_file']):
+            print('看门狗未正常收尾，按所有权标记兜底还原...')
+            print(proxy_repair_dead())
+        else:
+            print('看门狗已自行还原系统代理，无需再还原')
+            print(proxy_repair_dead())
     for f in (cfg['marker_file'], cfg['backup_file'], cfg['pid_file'], cfg['stop_file']):
         try:
             if os.path.exists(f):

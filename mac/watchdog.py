@@ -1945,8 +1945,9 @@ def run_watchdog(args):
         elif CFG['takeover'] and not HAVE_NETWORKSETUP:
             write_log('未找到 networksetup(非 macOS?)，跳过系统代理接管', 'WARN')
         backup = load_json(CFG['backup_file'], {}) or {}
-        write_marker(CFG['marker_file'], backup)
-        start_guardian()
+        if CFG['takeover']:
+            write_marker(CFG['marker_file'], backup)
+            start_guardian()
         try:
             pids = []
             pid = os.getpid()
@@ -1989,7 +1990,7 @@ def run_watchdog(args):
                     G['last_log_rotate'] = time.time()
                 if time.time() - G['last_guard_check'] >= 60:
                     G['last_guard_check'] = time.time()
-                    if not guardian_alive(CFG['guard_pid_file']):
+                    if CFG['takeover'] and not guardian_alive(CFG['guard_pid_file']):
                         G['guard_respawns'] += 1
                         write_log('异常退出守护已消失，重新拉起(第 %d 次)' % G['guard_respawns'], 'WARN')
                         start_guardian()

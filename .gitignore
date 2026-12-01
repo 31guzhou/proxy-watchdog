@@ -38,3 +38,8 @@ android/.lock
 android/.last_update
 android/run.log
 android/*.new
+
+# iPad 控制器的运行时状态与 secret / iPad controller runtime state
+ipad/.state
+ipad/.state.tmp
+ipad/.secret

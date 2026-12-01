@@ -1,0 +1,27 @@
+{
+    "api": "http://127.0.0.1:9090",
+    "secret": "",
+    "group": "奶云 MilkCloud",
+    "candidates_group": "自动选择",
+    "mixed_port": 7890,
+
+    "interval_seconds": 60,
+
+    "sweep_timeout_ms": 2500,
+    "latency_url": "http://www.gstatic.com/generate_204",
+
+    "latency_gate_ratio": 1.5,
+    "margin": 2.0,
+    "confirm_cycles": 3,
+    "cooldown_seconds": 600,
+    "min_interval_seconds": 30,
+    "min_kbs": 50,
+    "dead_cycles_to_switch": 2,
+
+    "probe_bytes": 200000,
+    "probe_max_seconds": 8,
+    "probe_url": "https://proof.ovh.net/files/10Mb.dat",
+    "probe_url_alt": "https://ash-speed.hetzner.com/100MB.bin",
+
+    "manual_pause_seconds": 1800
+}

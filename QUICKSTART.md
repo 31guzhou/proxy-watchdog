@@ -36,6 +36,14 @@ powershell -ExecutionPolicy Bypass -File .\watchdog.ps1 -Setup
 
 探测顺序：`%LOCALAPPDATA%\Programs\Clash Verge` → `%ProgramFiles%` → 卸载注册表里的 `InstallLocation`/`DisplayIcon`。所以绿色版、装在 D 盘、装在别的盘，只要注册表里有卸载项就能找到。
 
+**SakuraCat 这一侧要填订阅链接**：把 App 里「复制订阅」拿到的链接写进 `config.local.json`：
+
+```json
+{ "sakura": { "sub_url": "https://…/sabusuku?token=…" } }
+```
+
+机场会不定期换节点域名。不填也能跑，但用的是 SakuraCat 上次生成的快照，域名一换整侧就全 502；填了以后每次启动都会用订阅里的新地址覆盖节点（规则/分组仍用快照）。
+
 **手工覆盖**：`config.local.json` 里写什么就盖什么，结构跟 `config.json` 一样，只需要写想改的那几项。例如：
 
 ```json

@@ -1590,6 +1590,7 @@ Read-GeoConfig $script:Cfg
 $script:ClashCoreCfgFile = Join-Path $script:Root 'state\clash_core.yaml'
 $script:SakuraCoreCfgFile = Join-Path $script:Root 'state\sakura_core_cfg.json'
 $script:SakuraCacheDays  = if ($script:Cfg.sakura -and $null -ne $script:Cfg.sakura.cache_days) { [double]$script:Cfg.sakura.cache_days } else { 2 }
+$script:SakuraSubUrl     = if ($script:Cfg.sakura -and $script:Cfg.sakura.sub_url) { [string]$script:Cfg.sakura.sub_url } else { '' }
 $script:ClashCoreSecret  = ''
 $script:CoreLogDir       = Join-Path $script:Root 'logs'
 $script:OverlayWarned    = $false
@@ -2181,6 +2182,7 @@ function Reload-ConfigIfChanged {
         Write-Log 'config.json 中 launch_mode 有变更，需要重启看门狗才生效' 'WARN'
     }
     if ($new.sakura -and $null -ne $new.sakura.cache_days) { $script:SakuraCacheDays = [double]$new.sakura.cache_days }
+    if ($new.sakura -and $null -ne $new.sakura.sub_url) { $script:SakuraSubUrl = [string]$new.sakura.sub_url }
     $script:Cfg           = $new
     $script:MinK          = [double]$new.speed.min_kbs
     $script:ThrEvery      = [int]$new.speed.throughput_every_seconds
@@ -2462,6 +2464,76 @@ function Repair-SakuraDns {
     } catch { return $false }
 }
 
+function Get-SakuraLiveEndpoints {
+    # 机场会换节点域名: 快照里的老域名现在解析成一堆野 IP(整侧 502/EOF).
+    # 订阅链接里的地址才是当前的; 这里只取 地址/端口/密码/SNI, 骨架(规则/分组)仍用快照.
+    if (-not $script:SakuraSubUrl) { return $null }
+    $proxy = $null
+    if (Test-ListenPort $script:Sides.clash.ProxyPort) { $proxy = "http://127.0.0.1:$($script:Sides.clash.ProxyPort)" }
+    elseif (Test-ListenPort $script:RelayPort) { $proxy = "http://127.0.0.1:$($script:RelayPort)" }
+    else { Write-Log 'Sakura 订阅刷新: 没有可用代理(Clash 未就绪)，稍后重试' 'WARN'; return $null }
+    try {
+        $r = Invoke-WebRequest -Uri $script:SakuraSubUrl -Proxy $proxy -UserAgent 'clash-verge/2.4.2' `
+            -UseBasicParsing -TimeoutSec 30
+        $t = [string]$r.Content
+    } catch {
+        Write-Log ('Sakura 订阅刷新失败: ' + $_.Exception.Message) 'WARN'
+        return $null
+    }
+    if ($t -notmatch 'proxies:') { Write-Log 'Sakura 订阅内容不是 Clash 配置，忽略' 'WARN'; return $null }
+    $rx = [regex]"(?m)^\s*-\s*\{\s*name:\s*'?(?<n>[^',}]+?)'?,\s*type:\s*trojan,\s*server:\s*(?<s>[^,]+?),\s*port:\s*(?<p>\d+),\s*password:\s*(?<w>[^,]+?),\s*udp:\s*true(?:,\s*sni:\s*(?<ni>[^,}]+?))?"
+    $map = @{}
+    foreach ($m in $rx.Matches($t)) {
+        $map[$m.Groups['n'].Value.Trim()] = [pscustomobject]@{
+            Server = $m.Groups['s'].Value.Trim()
+            Port   = [int]$m.Groups['p'].Value
+            Pass   = $m.Groups['w'].Value.Trim()
+            Sni    = if ($m.Groups['ni'].Success) { $m.Groups['ni'].Value.Trim() } else { '' }
+        }
+    }
+    if ($map.Count -eq 0) { Write-Log 'Sakura 订阅里没解析到节点，忽略' 'WARN'; return $null }
+    return $map
+}
+
+function Update-SakuraEndpoints {
+    if (-not $script:SakuraSubUrl) { return $false }
+    if (-not (Test-Path $script:SakuraCoreCfgFile)) { return $false }
+    $map = Get-SakuraLiveEndpoints
+    if (-not $map) { return $false }
+    try { $j = Get-Content $script:SakuraCoreCfgFile -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return $false }
+    if (-not $j.outbounds) { return $false }
+    $changed = 0; $miss = 0
+    foreach ($o in @($j.outbounds)) {
+        if ($o.type -ne 'trojan') { continue }
+        $k = [string]$o.tag
+        if (-not $map.ContainsKey($k)) { $miss++; continue }
+        $v = $map[$k]
+        if ($o.server -ne $v.Server -or [int]$o.server_port -ne $v.Port -or $o.password -ne $v.Pass) { $changed++ }
+        $o.server = $v.Server
+        $o.server_port = $v.Port
+        $o.password = $v.Pass
+        if ($v.Sni) {
+            if (-not $o.tls) { $o | Add-Member -NotePropertyName tls -NotePropertyValue ([pscustomobject]@{ enabled = $true }) -Force }
+            $o.tls.enabled = $true
+            $o.tls.server_name = $v.Sni
+            if ($null -eq $o.tls.insecure) { $o.tls | Add-Member -NotePropertyName insecure -NotePropertyValue $true -Force }
+        }
+    }
+    if ($changed -eq 0) { return $false }
+    [System.IO.File]::WriteAllText($script:SakuraCoreCfgFile, ($j | ConvertTo-Json -Depth 40), $U8NoBom)
+    Write-Log ("Sakura 节点地址已按订阅刷新 ({0} 个变更; 快照里没有的 {1} 个新节点未加)" -f $changed, $miss) 'EVT'
+    return $true
+}
+
+function Set-SakuraRuleMode {
+    # 前端把模式存成 global(全量走节点): 国内流量也去耗机场额度, 体检也被拖慢.
+    # 每次内核起来后改回 rule(国内直连, 只有外网走节点).
+    $s = $script:Sides.sakura
+    $r = Invoke-WdApi PATCH "$($s.ApiBase)/configs" '{"mode":"rule"}' $s.Auth 4000
+    if ($r.Ok -or $r.Code -eq '204') { return $true }
+    Write-Log ("Sakura 运行模式设置失败: HTTP {0} {1}" -f $r.Code, $r.Body) 'WARN'
+    return $false
+}
 function Test-SakuraCfgValid {
     try {
         $j = Get-Content $script:SakuraCoreCfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -2479,17 +2551,31 @@ function Test-SakuraCacheUsable {
 function Get-SakuraCoreConfig {
     [void](Repair-SakuraDns)
     if (Test-Path $script:SakuraCoreCfgFile) {
-        $age = ((Get-Date) - (Get-Item $script:SakuraCoreCfgFile).LastWriteTime).TotalDays
-        if ($age -le $script:SakuraCacheDays -and (Test-SakuraCfgValid)) {
-            Protect-CacheFile $script:SakuraCoreCfgFile
-            return $true
-        }
-        if ($age -le $script:SakuraCacheDays) {
-            Write-Log 'SakuraCat 配置缓存内容无效，重新抓取' 'WARN'
+        if ($script:SakuraSubUrl) {
+            # 有订阅链接: 骨架长期有效, 每次启动只把节点地址刷成订阅里的新地址.
+            # (前端可能已掉登录, 靠它重新生成配置并不可靠)
+            if (Test-SakuraCfgValid) {
+                [void](Update-SakuraEndpoints)
+                Protect-CacheFile $script:SakuraCoreCfgFile
+                return $true
+            }
         } else {
-            Write-Log ("SakuraCat 配置缓存已 {0:N1} 天，准备刷新" -f $age) 'INFO'
+            $age = ((Get-Date) - (Get-Item $script:SakuraCoreCfgFile).LastWriteTime).TotalDays
+            if ($age -le $script:SakuraCacheDays -and (Test-SakuraCfgValid)) {
+                Protect-CacheFile $script:SakuraCoreCfgFile
+                return $true
+            }
+            if ($age -le $script:SakuraCacheDays) {
+                Write-Log 'SakuraCat 配置缓存内容无效，重新抓取' 'WARN'
+            } else {
+                Write-Log ("SakuraCat 配置缓存已 {0:N1} 天，准备刷新" -f $age) 'INFO'
+            }
         }
         try { Remove-Item $script:SakuraCoreCfgFile -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    if ($script:SakuraSubUrl) {
+        Write-Log 'Sakura 需要 SakuraCat 生成过一次内核配置骨架(规则/分组)，没有骨架则跳过该侧' 'ERROR'
+        return $false
     }
     return (Invoke-SakuraCapture)
 }
@@ -2546,7 +2632,8 @@ function Wait-SidePorts {
         Start-Sleep -Milliseconds 300
     }
     if (Test-ListenPort $s.ApiPort) {
-        if ($Sk -eq 'clash') { Update-ClashAuth | Out-Null } else { $s.ApiOk = $true }
+        if ($Sk -eq 'clash') { Update-ClashAuth | Out-Null }
+        else { $s.ApiOk = $true; if ($Sk -eq 'sakura') { $null = Set-SakuraRuleMode } }
     } else {
         $s.ApiOk = $false
         Write-Log "$($s.Name) 控制API端口 $($s.ApiPort) 未开启，该侧节点切换暂不可用" 'WARN'
@@ -2701,11 +2788,27 @@ function Measure-Probe {
 }
 
 function Measure-Throughput {
+    param([double]$ProbeClash = -1, [double]$ProbeSakura = -1)
+    # 探测是门槛: 一侧探测不通、另一侧通, 就不为那一侧白烧流量(网都走不通, 数字没意义).
+    # 两侧都不通或都没测过 -> 照旧都测, 避免把"半死线路(能下载、打不开网页)"误判掉.
+    $script:LastThrTry = Get-Date
+    $script:LastThrTime = Get-Date
+    $skipClash = ($ProbeClash -lt 0 -and $ProbeSakura -ge 0)
+    $skipSak   = ($ProbeSakura -lt 0 -and $ProbeClash -ge 0)
+    if ($skipClash -or $skipSak) {
+        $url = Get-TestUrl
+        $mx = [long]$script:Cfg.speed.max_bytes
+        $to = [int]$script:Cfg.speed.timeout_ms
+        $c = [double]$script:ThrClash
+        $k = [double]$script:ThrSakura
+        if (-not $skipClash) { $c = Parse-Speed ([WdNet]::Speed([int]$script:Sides.clash.ProxyPort, $url, $mx, $to)) }
+        if (-not $skipSak)   { $k = Parse-Speed ([WdNet]::Speed([int]$script:Sides.sakura.ProxyPort, $url, $mx, $to)) }
+        Write-Log ('测速跳过 {0} (探测不通, 省流量)' -f $(if ($skipClash) { 'Clash' } else { 'Sakura' })) 'INFO'
+        return @{ Clash = $c; Sakura = $k }
+    }
     $r = [WdNet]::SpeedSeq($script:Sides.clash.ProxyPort, $script:Sides.sakura.ProxyPort, `
         (Get-TestUrl), [long]$script:Cfg.speed.max_bytes, [int]$script:Cfg.speed.timeout_ms, $script:SwapOrder)
     $p = Split-Pair $r
-    $script:LastThrTry = Get-Date
-    $script:LastThrTime = Get-Date
     return @{ Clash = (Parse-Speed $p.A); Sakura = (Parse-Speed $p.B) }
 }
 
@@ -3050,9 +3153,17 @@ function Try-NodeSwitch {
         $s.NodeFailStreak++
         Write-Log "$($s.Name) 所有候选节点测速失败(连续 $($s.NodeFailStreak) 次)" 'ERROR'
         if ($Sk -eq 'sakura' -and $s.NodeFailStreak -ge 2) {
-            Write-Log 'SakuraCat 节点全部不可用，标记配置缓存过期(下次启动将自动刷新)' 'WARN'
-            try { Remove-Item $script:SakuraCoreCfgFile -Force -ErrorAction SilentlyContinue } catch { }
             $s.NodeFailStreak = 0
+            if ($script:SakuraSubUrl) {
+                if (Update-SakuraEndpoints) {
+                    Write-Log 'Sakura 全部节点不通，节点地址已按订阅刷新，重启该侧' 'WARN'
+                    Close-Side 'sakura'
+                    [void](Start-Side 'sakura' -Runtime)
+                }
+            } else {
+                Write-Log 'SakuraCat 节点全部不可用，标记配置缓存过期(下次启动将自动刷新)' 'WARN'
+                try { Remove-Item $script:SakuraCoreCfgFile -Force -ErrorAction SilentlyContinue } catch { }
+            }
         }
         return
     }
@@ -3492,7 +3603,7 @@ try {
             $due = (($now - $script:LastThrTime).TotalSeconds -ge $script:ThrEvery)
             $urgent = ($curProbe -lt 0 -and -not $curThrFreshGood -and $othProbe -ge 0 -and (($now - $script:LastThrTry).TotalSeconds -ge $script:ThrMinGap))
             if ($due -or $urgent) {
-                $thr = Measure-Throughput
+                $thr = Measure-Throughput $pr.Clash $pr.Sakura
                 if ([Math]::Max($thr.Clash, $thr.Sakura) -lt $script:MinK -and $script:TestUrls.Count -gt 1 -and
                     (($now - $script:LastUrlRotate).TotalSeconds -ge 30)) {
                     $script:TestUrlIdx = ($script:TestUrlIdx + 1) % $script:TestUrls.Count

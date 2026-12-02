@@ -475,6 +475,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `sakura.core_exe` | `core.exe`（sing-box）内核 / the sing-box core |
 | `sakura.proxy_port` / `sakura.api_port` | 混合口 12450 / API 12440（无认证 / no auth） |
 | `sakura.cache_days` | 明文配置缓存有效期，默认 2 天 / plaintext config cache TTL, 2 days |
+| `sakura.sub_url` | 机场订阅链接（写进本地 `config.local.json`，别提交）。有它就从订阅刷新节点地址：机场换域名后，快照里的老域名会被解析成野 IP、整侧全 502 / provider subscription URL (keep it in `config.local.json`); refreshes node endpoints, so a rotated node domain cannot kill the whole side |
 
 > ⚠️ 改路径/端口后必须重启看门狗。改完请用 `启动看门狗.cmd` 验证一次。
 > ⚠️ Changing paths or ports requires a restart. Verify with `启动看门狗.cmd` afterwards.

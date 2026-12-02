@@ -12,7 +12,7 @@
                   "max_bytes":  200000,
                   "timeout_ms":  7000,
                   "min_kbs":  20,
-                  "throughput_every_seconds":  120,
+                  "throughput_every_seconds":  300,
                   "throughput_min_gap_seconds":  60
               },
     "switch":  {
@@ -48,7 +48,8 @@
                    "proxy_port":  12450,
                    "api_base":  "http://127.0.0.1:12440",
                    "api_port":  12440,
-                   "cache_days":  2
+                   "cache_days":  2,
+        "sub_url":  ""
                },
     "prefer":  {
                    "side":  "clash",

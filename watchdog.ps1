@@ -1601,6 +1601,7 @@ $script:ThrEvery       = [int]$script:Cfg.speed.throughput_every_seconds
 $script:ThrMinGap      = [int]$script:Cfg.speed.throughput_min_gap_seconds
 $script:RelayBackend   = $null
 $script:CurFail        = 0
+$script:CurProbeFails  = 0
 $script:Cand           = $null
 $script:CandCycles     = 0
 $script:BothDeadLogged = $false
@@ -2867,6 +2868,7 @@ function Update-Relay {
     if ($othSick) { $othUsable = $false }
     if ($preferSick) { $preferUsable = $false }
     if ($curUsable) { $script:CurFail = 0 } else { $script:CurFail++ }
+    if ($curProbe -lt 0) { $script:CurProbeFails++ } else { $script:CurProbeFails = 0 }
 
     $switchTo = $null; $reason = ''
     # 出口国别守护: 另一侧出口被判为国内时, 当前侧还能用就不切过去
@@ -2892,7 +2894,7 @@ function Update-Relay {
         }
     } elseif ($cur -eq $prefer) {
         # 当前就是偏好侧: 只有另一侧"明显更快"(要跨过更高的门槛)才切走
-        if ($othOk -and $curOk -and -not $othSick -and $othK -ge ($curK * $margin * $stick)) {
+        if ($othOk -and $curOk -and -not $othSick -and $othProbe -ge 0 -and $othK -ge ($curK * $margin * $stick)) {
             if ($script:Cand -eq $othKey) { $script:CandCycles++ } else { $script:Cand = $othKey; $script:CandCycles = 1 }
             if ($script:CandCycles -ge [int]$script:Cfg.switch.relay_confirm_cycles) {
                 $switchTo = $othKey
@@ -2910,6 +2912,10 @@ function Update-Relay {
         } elseif ($preferUsable -and -not $curUsable) {
             $switchTo = $prefer
             $reason = '当前侧不可用, 回切偏好侧'
+        } elseif (($script:CurProbeFails -ge [int]$script:Cfg.switch.fail_cycles_to_switch_relay) -and ($preferProbe -ge 0) -and $preferUsable) {
+            # 备用侧"测速好看但探测一直失败"= 浏览器实际打不开, 不能因为数字大就赖着不走
+            $switchTo = $prefer
+            $reason = "当前侧延迟探测连续 $($script:CurProbeFails) 次失败, 回切偏好侧"
         } elseif ($preferOk -and $curOk -and -not $preferSick -and $preferK -ge ($curK * $retRatio)) {
             if ($script:Cand -eq $prefer) { $script:CandCycles++ } else { $script:Cand = $prefer; $script:CandCycles = 1 }
             if ($script:CandCycles -ge [int]$script:Cfg.switch.relay_confirm_cycles) {
@@ -3294,7 +3300,9 @@ try {
         $oK = if ($pSide -eq 'clash') { $thr.Sakura } else { $thr.Clash }
         $pOk = $pK -ge $script:MinK
         $oOk = $oK -ge $script:MinK
-        if ($pOk -and (-not $oOk -or $oK -lt ($pK * [double]$script:Cfg.switch.relay_margin * $script:PreferStickiness))) {
+        if ($pOk) {
+            # 偏好侧能用就先用它。另一侧即便测速更快, 也交给运行中的确认机制(要连续几轮、跨过更高的倍数)
+            # 再切, 避免"一上来就被一发大文件测速带去备用侧, 之后再也回不来"。
             $script:RelayBackend = $pSide
         } elseif ($oOk) {
             $script:RelayBackend = if ($pSide -eq 'clash') { 'sakura' } else { 'clash' }

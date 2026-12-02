@@ -11,6 +11,9 @@ logs/
 #    never commit them.
 state/
 
+# 本机覆盖配置（路径/端口/站点偏好），每台机器一份，不入库 / per-machine overrides
+config.local.json
+
 # 备份、临时文件 / backups and temp files
 *.bak
 *.tmp

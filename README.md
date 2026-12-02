@@ -16,6 +16,8 @@
 | 程序目录 / Program dir | Windows `D:\all\1-vpn` · macOS 仓库的 `mac/` 目录（状态与日志在 `mac/state`、`mac/logs`） |
 | 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a service**） |
 
+> **克隆即用 / Clone and run**：三端都是「克隆 → 运行一次 -Setup（或直接启动）→ 双击启动」，客户端装在哪、端口多少、订阅组叫什么由脚本自己探测；本机差异写在 config.local.json（git 忽略）。详见 **[QUICKSTART.md](QUICKSTART.md)**。
+
 > **macOS 版快速上手 / macOS quick start**
 >
 > 1. Clash Verge → 设置：关 **系统代理**、关 **TUN**、关 **代理守卫**（否则和看门狗互相改写，每 10 秒一打架）；

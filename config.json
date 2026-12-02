@@ -30,22 +30,21 @@
                },
     "clash":  {
                   "name":  "Clash Verge",
-                  "app_exe":  "D:\\app\\Clash Verge\\clash-verge.exe",
-                  "core_exe":  "D:\\app\\Clash Verge\\verge-mihomo.exe",
+                  "app_exe":  "",
+                  "core_exe":  "",
                   "proxy_port":  7897,
                   "api_base":  "http://127.0.0.1:9097",
                   "api_port":  9097,
-                  "verge_yaml":  "%APPDATA%\\io.github.clash-verge-rev.clash-verge-rev\\verge.yaml",
-                  "clash_yaml":  "%APPDATA%\\io.github.clash-verge-rev.clash-verge-rev\\config.yaml",
+                  "verge_yaml":  "",
+                  "clash_yaml":  "",
                   "prepend_rules":  [
-                                        "DOMAIN,chat.z.ai,奶云 MilkCloud",
-                                        "DOMAIN,z.ai,奶云 MilkCloud"
+
                                     ]
               },
     "sakura":  {
                    "name":  "SakuraCat",
-                   "app_exe":  "D:\\app\\SakuraCat\\com.sakuracat.app.exe",
-                   "core_exe":  "%APPDATA%\\SakuraCat\\SakuraCat\\core.exe",
+                   "app_exe":  "",
+                   "core_exe":  "",
                    "proxy_port":  12450,
                    "api_base":  "http://127.0.0.1:12440",
                    "api_port":  12440,
@@ -68,14 +67,18 @@
                                 "https://www.bing.com/"
                             ]
                },
-    "geo":    {
-                   "enabled":  true,
-                   "check_every_seconds":  600,
-                   "api":  "http://ip-api.com/json/?lang=zh-CN",
-                   "domestic_countries":  [ "CN" ],
-                   "avoid_domestic_exit":  true,
-                   "domestic_nodes":  [  ],
-                   "show_in_status":  true
-               },
+    "geo":  {
+                "enabled":  true,
+                "check_every_seconds":  600,
+                "api":  "http://ip-api.com/json/?lang=zh-CN",
+                "domestic_countries":  [
+                                           "CN"
+                                       ],
+                "avoid_domestic_exit":  true,
+                "domestic_nodes":  [
+
+                                   ],
+                "show_in_status":  true
+            },
     "launch_mode":  "core"
 }

@@ -15,6 +15,7 @@
 param(
     [int]$RunSeconds = 0,          # >0: 自动运行N秒后退出(测试用)
     [switch]$ForceThroughputTest,  # 启动后立刻做一次吞吐测量与节点校验(测试用)
+    [switch]$Setup,
     [switch]$RepairNetwork         # 修复模式: 只还原系统代理+清残留, 不启动任何东西(由 proxy-guard.ps1 调用)
 )
 
@@ -98,7 +99,7 @@ $got = $false
 try { $got = $script:Mutex.WaitOne(0) }
 catch [System.Threading.AbandonedMutexException] { $got = $true }
 catch { $got = $false }
-if (-not $got) { Write-Log '检测到另一个看门狗实例正在运行，本实例退出。' 'WARN'; exit 0 }
+if (-not $got -and -not $Setup) { Write-Log '检测到另一个看门狗实例正在运行，本实例退出。' 'WARN'; exit 0 }
 
 # ---------- C# 组件 ----------
 if (-not ('WdRelay' -as [type])) {
@@ -1338,11 +1339,29 @@ if ($RepairNetwork) {
     exit 0
 }
 
-# ---------- 配置 ----------
-$cfgPath = Join-Path $script:Root 'config.json'
+# ---------- 配置: config.json(通用) + config.local.json(本机覆盖, git 忽略) ----------
+$cfgPath  = Join-Path $script:Root 'config.json'
+$cfgLocal = Join-Path $script:Root 'config.local.json'
 if (-not (Test-Path $cfgPath)) { Write-Log "缺少配置文件: $cfgPath" 'ERROR'; exit 1 }
+
+function Merge-CfgDeep {
+    param($Base, $Over)
+    if ($null -eq $Over -or $null -eq $Base) { return $Base }
+    foreach ($p in $Over.PSObject.Properties) {
+        $bp = $Base.PSObject.Properties[$p.Name]
+        if ($null -eq $bp) { $Base | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force }
+        elseif ($bp.Value -is [pscustomobject] -and $p.Value -is [pscustomobject]) { [void](Merge-CfgDeep $bp.Value $p.Value) }
+        else { $bp.Value = $p.Value }
+    }
+    return $Base
+}
+
 try { $script:Cfg = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json }
 catch { Write-Log ('config.json 解析失败: ' + $_.Exception.Message) 'ERROR'; exit 1 }
+if (Test-Path $cfgLocal) {
+    try { $script:Cfg = Merge-CfgDeep $script:Cfg (Get-Content $cfgLocal -Raw -Encoding UTF8 | ConvertFrom-Json) }
+    catch { Write-Log ('config.local.json 解析失败(已忽略, 用 config.json): ' + $_.Exception.Message) 'WARN' }
+}
 
 # 路径里允许写 %APPDATA% / %USERPROFILE% 这类环境变量。
 # 这样 config.json 里不必出现本机用户名, 提交到仓库(脱敏)也不会暴露本机路径。
@@ -1368,6 +1387,136 @@ function Expand-ConfigEnvPaths {
     }
 }
 Expand-ConfigEnvPaths $script:Cfg
+
+# ---------- 通用化: 配置里没写路径时自动找 ----------
+$script:WdDetect = @{}
+function Find-ExistingPath {
+    param([string[]]$Candidates)
+    foreach ($c in $Candidates) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+    return ''
+}
+function Set-CfgValue {
+    param($Obj, [string]$Name, $Value)
+    if ($null -eq $Obj) { return }
+    $prop = $Obj.PSObject.Properties[$Name]
+    if ($null -eq $prop) { Add-Member -InputObject $Obj -NotePropertyName $Name -NotePropertyValue $Value -Force }
+    else { $prop.Value = $Value }
+}
+function Resolve-WdConfig {
+    param($Cfg)
+    if (-not $Cfg.clash) { $Cfg | Add-Member -NotePropertyName clash -NotePropertyValue ([pscustomobject]@{}) -Force }
+    $cvDirs = @()
+    foreach ($base in @($env:LOCALAPPDATA, $env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if ($base) { $cvDirs += (Join-Path $base 'Programs\Clash Verge'); $cvDirs += (Join-Path $base 'Clash Verge') }
+    }
+    if (-not (Find-ExistingPath @([string]$Cfg.clash.app_exe))) {
+        foreach ($d in $cvDirs) {
+            $a = Find-ExistingPath @((Join-Path $d 'Clash Verge.exe'))
+            if ($a) { Set-CfgValue $Cfg.clash 'app_exe' $a; $script:WdDetect['clash.app_exe'] = $a; break }
+        }
+        # 绿色版/自定义安装目录: 从卸载注册表里捞 InstallLocation / DisplayIcon
+        if (-not (Find-ExistingPath @([string]$Cfg.clash.app_exe))) {
+            foreach ($rk in @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                              'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                              'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')) {
+                try {
+                    $ent = Get-ItemProperty $rk -ErrorAction SilentlyContinue |
+                        Where-Object { $_.DisplayName -like '*Clash Verge*' } | Select-Object -First 1
+                    if (-not $ent) { continue }
+                    $cand = @()
+                    $il = ([string]$ent.InstallLocation).Trim().Trim('"').TrimEnd('\')
+                    if ($il) { $cand += (Join-Path $il 'Clash Verge.exe') }
+                    $di = (([string]$ent.DisplayIcon) -replace ',\d+$', '').Trim().Trim('"')
+                    if ($di) { $cand += $di }
+                    $a = Find-ExistingPath $cand
+                    if ($a) { Set-CfgValue $Cfg.clash 'app_exe' $a; $script:WdDetect['clash.app_exe'] = $a; break }
+                } catch { }
+            }
+        }
+    }
+    if (-not (Find-ExistingPath @([string]$Cfg.clash.core_exe))) {
+        $core = ''
+        if ($Cfg.clash.app_exe) { $core = Find-ExistingPath @((Join-Path (Split-Path -Parent ([string]$Cfg.clash.app_exe)) 'verge-mihomo.exe')) }
+        if (-not $core) { foreach ($d in $cvDirs) { $core = Find-ExistingPath @((Join-Path $d 'verge-mihomo.exe')); if ($core) { break } } }
+        if ($core) { Set-CfgValue $Cfg.clash 'core_exe' $core; $script:WdDetect['clash.core_exe'] = $core }
+    }
+    $vergeDir = if ($env:APPDATA) { Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev' } else { '' }
+    if ($vergeDir -and -not (Find-ExistingPath @([string]$Cfg.clash.verge_yaml))) {
+        $v = Find-ExistingPath @((Join-Path $vergeDir 'verge.yaml'))
+        if ($v) { Set-CfgValue $Cfg.clash 'verge_yaml' $v }
+    }
+    if ($vergeDir -and -not (Find-ExistingPath @([string]$Cfg.clash.clash_yaml))) {
+        $v = Find-ExistingPath @((Join-Path $vergeDir 'config.yaml'))
+        if ($v) { Set-CfgValue $Cfg.clash 'clash_yaml' $v }
+    }
+    if (-not $Cfg.sakura) { $Cfg | Add-Member -NotePropertyName sakura -NotePropertyValue ([pscustomobject]@{}) -Force }
+    if (-not (Find-ExistingPath @([string]$Cfg.sakura.core_exe)) -and $env:APPDATA) {
+        $c = Find-ExistingPath @((Join-Path $env:APPDATA 'SakuraCat\SakuraCat\core.exe'))
+        if ($c) { Set-CfgValue $Cfg.sakura 'core_exe' $c; $script:WdDetect['sakura.core_exe'] = $c }
+    }
+    foreach ($k in @('clash', 'sakura')) {
+        $o = $Cfg.$k
+        if ($null -eq $o) { continue }
+        $hasCore = [bool](Find-ExistingPath @([string]$o.core_exe))
+        $hasApp = [bool](Find-ExistingPath @([string]$o.app_exe))
+        if (-not $o.PSObject.Properties['enabled']) { Set-CfgValue $o 'enabled' $true }
+        if (-not $hasCore -and -not $hasApp) { Set-CfgValue $o 'enabled' $false; $script:WdDetect["$k.enabled"] = $false }
+    }
+    return $Cfg
+}
+$script:Cfg = Resolve-WdConfig $script:Cfg
+
+function Test-PortFree {
+    param([int]$Port)
+    try {
+        $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $Port)
+        $l.Start(); $l.Stop(); return $true
+    } catch { return $false }
+}
+
+function Invoke-WdSetup {
+    Write-Host ''
+    Write-Host '==== Proxy Watchdog 本机配置向导 / setup ====' -ForegroundColor Cyan
+    foreach ($k in @('clash', 'sakura')) {
+        $o = $script:Cfg.$k
+        $core = Find-ExistingPath @([string]$o.core_exe)
+        $app = Find-ExistingPath @([string]$o.app_exe)
+        $mark = if ($core -or $app) { '[OK] ' } else { '[缺] ' }
+        $coreTxt = if ($core) { $core } else { '(未找到, 该侧会被禁用)' }
+        $appTxt = if ($app) { $app } else { '(未找到)' }
+        Write-Host ("  {0}{1,-12} 内核: {2}" -f $mark, [string]$o.name, $coreTxt)
+        Write-Host ("       {0,-12} 前端: {1}" -f '', $appTxt)
+    }
+    Write-Host ''
+    foreach ($pv in @(@('HTTP 中转', [int]$script:Cfg.relay_port), @('SOCKS 中转', [int]$script:Cfg.socks_port))) {
+        $free = Test-PortFree $pv[1]
+        $tag = if ($free) { '空闲' } else { '被占用(改 config.local.json 里的端口)' }
+        Write-Host ("  端口 {0,-10} {1,-6} {2}" -f $pv[0], $pv[1], $tag)
+    }
+    Write-Host ''
+    $lp = Join-Path $script:Root 'config.local.json'
+    $existing = $null
+    if (Test-Path $lp) { try { $existing = Get-Content $lp -Raw -Encoding UTF8 | ConvertFrom-Json } catch { } }
+    $local = [ordered]@{}
+    foreach ($k in @('clash', 'sakura')) {
+        $o = $script:Cfg.$k
+        $node = [ordered]@{}
+        $old = if ($existing) { $existing.$k } else { $null }
+        foreach ($f in @('app_exe', 'core_exe', 'verge_yaml', 'clash_yaml')) {
+            if ($old -and $old.PSObject.Properties[$f] -and $old.$f) { $node[$f] = [string]$old.$f }
+            elseif ($o.PSObject.Properties[$f] -and $o.$f) { $node[$f] = [string]$o.$f }
+        }
+        $node['enabled'] = [bool]$o.enabled
+        if ($old) { foreach ($pr in $old.PSObject.Properties) { if (-not $node.Contains($pr.Name)) { $node[$pr.Name] = $pr.Value } } }
+        $local[$k] = $node
+    }
+    [IO.File]::WriteAllText($lp, ($local | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+    Write-Host ("  已写入本机覆盖配置: {0}" -f $lp) -ForegroundColor Green
+    Write-Host '  下一步: 双击 启动看门狗.cmd；只装了 Clash Verge 的机器会自动只用那一侧。' -ForegroundColor Green
+    Write-Host ''
+}
+
+if ($Setup) { Invoke-WdSetup; exit 0 }
 
 $script:TestUrls       = @($script:Cfg.speed.urls)
 $script:TestUrlIdx     = 0
@@ -1447,6 +1596,7 @@ $script:OverlayWarned    = $false
 $script:RelayPort      = [int]$script:Cfg.relay_port
 $script:SocksPort      = [int]$script:Cfg.socks_port
 $script:CfgMTime       = (Get-Item $cfgPath).LastWriteTime
+if (Test-Path $cfgLocal) { $m = (Get-Item $cfgLocal).LastWriteTime; if ($m -gt $script:CfgMTime) { $script:CfgMTime = $m } }
 $script:ThrEvery       = [int]$script:Cfg.speed.throughput_every_seconds
 $script:ThrMinGap      = [int]$script:Cfg.speed.throughput_min_gap_seconds
 $script:RelayBackend   = $null
@@ -1470,7 +1620,8 @@ function Format-Health([int]$ok) { if ($ok -lt 0) { return '--' } else { return 
 function New-Side {
     param($Obj, [string]$Key)
     return [PSCustomObject]@{
-        Key = $Key; Name = [string]$Obj.name; Exe = [string]$Obj.app_exe; CoreExe = [string]$Obj.core_exe
+        Key = $Key; Name = [string]$Obj.name; Enabled = if ($null -ne $Obj.enabled) { [bool]$Obj.enabled } else { $true }
+        Exe = [string]$Obj.app_exe; CoreExe = [string]$Obj.core_exe
         ProxyPort = [int]$Obj.proxy_port; ApiBase = [string]$Obj.api_base; ApiPort = [int]$Obj.api_port
         Auth = ''; GuiPid = 0; ApiOk = $false; ApiFails = 0; SwitchApiFails = 0
         DeadCycles = 0; CtlRestarts = 0; LaunchedByUs = $false
@@ -2011,9 +2162,12 @@ function Refresh-MainGroups {
 function Reload-ConfigIfChanged {
     try {
         $fi = Get-Item $cfgPath
-        if ($fi.LastWriteTime -eq $script:CfgMTime) { return }
-        $script:CfgMTime = $fi.LastWriteTime
+        $mt = $fi.LastWriteTime
+        if (Test-Path $cfgLocal) { $lt = (Get-Item $cfgLocal).LastWriteTime; if ($lt -gt $mt) { $mt = $lt } }
+        if ($mt -eq $script:CfgMTime) { return }
+        $script:CfgMTime = $mt
         $new = Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (Test-Path $cfgLocal) { $new = Merge-CfgDeep $new (Get-Content $cfgLocal -Raw -Encoding UTF8 | ConvertFrom-Json) }
         Expand-ConfigEnvPaths $new
     } catch {
         Write-Log ('config.json 热加载失败(保持旧配置): ' + $_.Exception.Message) 'WARN'
@@ -2468,6 +2622,7 @@ function Start-SideGui {
 
 function Start-Side {
     param([string]$Sk, [switch]$Runtime)
+    if (-not $script:Sides[$Sk].Enabled) { return $false }
     if ($script:LaunchMode -eq 'core') {
         if ($Runtime -and $Sk -eq 'sakura') {
             # 运行中重启: 不抓配置(会阻塞且闪窗), 缓存不可用就放弃该侧
@@ -2500,6 +2655,7 @@ function Start-Side {
 function Ensure-Side {
     param([string]$Sk)
     $s = $script:Sides[$Sk]
+    if (-not $s.Enabled) { $s.Ready = $false; return $false }
     $proc = Get-SideProc $Sk
     $portOk = Test-ListenPort $s.ProxyPort
     $apiOk = Test-ListenPort $s.ApiPort

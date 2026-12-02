@@ -117,6 +117,16 @@ def atomic_write(path, text):
     os.replace(tmp, path)
 
 
+def deep_merge(base, over):
+    """config.local.json 覆盖 config.json：只覆盖写了的键，嵌套字典递归合并."""
+    if not isinstance(base, dict) or not isinstance(over, dict):
+        return over
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = deep_merge(base.get(k), v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
 def load_json(path, default=None):
     try:
         with open(path, 'r', encoding='utf-8') as f:
@@ -1873,6 +1883,9 @@ def run_watchdog(args):
     if not raw:
         print('找不到 %s/config.json' % ROOT, file=sys.stderr)
         return 1
+    local = load_json(os.path.join(ROOT, 'config.local.json'), {})
+    if local:
+        raw = deep_merge(raw, local)
     CFG = build_cfg(raw, ROOT)
     CFG['run_seconds'] = args.run_seconds
     CFG['no_sysproxy'] = args.no_sysproxy

@@ -643,3 +643,11 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - `start.sh`/`stop.sh` 真机联测：起实例写 `.lock` + `.pid`；实例在跑时再启动得到“已在运行（pid 4305）”；`stop.sh` 收尾后无进程、无锁，`.state` 保留。
 - 坑：`run-as` 下没有 Termux 的 PATH，自检会误报“缺少 curl”，带上 `PATH=/data/data/com.termux/files/usr/bin` 即正常；`run-as com.termux jq` 直接 exec 被 SELinux 拒（`Permission denied`），配置改在本机生成再灌进去；`stop.sh` 的 TERM 大概率“没退”——循环里的 `sleep` 挡住了 trap，3 秒后 KILL 兜底，属正常现象（代码没改，靠 stop.sh 收尾）。
 - 更新检查这次真跑了一次（`.last_update` 原本不存在，`now - 0` 必然越过阈值），从 GitHub raw 拉到同版本 `watchdog.sh`（哈希一致），之后 168 小时内不再联网。
+### 续（2026-12-02 23:25–23:33）Sakura 侧全灭的真因：DNS 被投毒
+- 复查：`S=0/3`、`探测 Sakura` 多数 `--`、吞吐 0，中转永远 `Clash`。面板 API 正常（200）、已用 28.6/100 GB、订阅可拉（109 条、78 KB）。
+- 交叉验证：同一份订阅喂 mihomo（`verge-mihomo`，7899/9099）→ 26 个节点有延迟、连续请求 3/4 成功；SakuraCat 的 sing-box 内核吃同一批节点几乎全 `EOF`。所以不是账号/节点/机场的问题，是客户端侧。
+- 差异定位在解析：系统 DNS 与 mihomo 的 DoH 对同一节点域名给出不同 IP（如 `Sclass-B1.catcat321.com` → 3.0.182.214 vs 18.139.114.130）。sing-box 配置里的 `dns-local` 组混着 `dns-udp-ten/ali`，UDP 解析最快、返回的却是被投毒的地址，拿毒 IP 连节点 → TLS 被重置。
+- 实验：同一份配置、同一内核，只把 DNS 组限制成 DoH/DoT → 12450 从 `502/000` 变成 `200`（0.9–2.2 s）。进一步确认。
+- 修复：新增 `Repair-SakuraDns`（剔除 DNS 组里名字带 udp 的解析器，保留 DoH/DoT，幂等），在「抓取后」和「复用缓存前」各调用一次；`cache_days` 的 `[int]` 换成 `[double]`。
+- 结果（重启后 2 分钟）：`探测 Sakura=175–246ms`、吞吐 `528KB/s`（Clash 105）、`连通 S=3/3`、出口 `103.172.183.75 SG`，中转自动切到 `SakuraCat:12450`。
+- 附带发现：缓存里的端点（`ioioioioioio.com`）与今天订阅里的端点（`tube-cat.com`/`catcat321.com`）**0 重合**——抓取只是让前端把它自己的离线配置再吐一遍，不会真去拉订阅。这一点与全灭无关，但值得记着。

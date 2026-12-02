@@ -1440,7 +1440,7 @@ function Read-GeoConfig {
 Read-GeoConfig $script:Cfg
 $script:ClashCoreCfgFile = Join-Path $script:Root 'state\clash_core.yaml'
 $script:SakuraCoreCfgFile = Join-Path $script:Root 'state\sakura_core_cfg.json'
-$script:SakuraCacheDays  = if ($script:Cfg.sakura -and $null -ne $script:Cfg.sakura.cache_days) { [int]$script:Cfg.sakura.cache_days } else { 2 }
+$script:SakuraCacheDays  = if ($script:Cfg.sakura -and $null -ne $script:Cfg.sakura.cache_days) { [double]$script:Cfg.sakura.cache_days } else { 2 }
 $script:ClashCoreSecret  = ''
 $script:CoreLogDir       = Join-Path $script:Root 'logs'
 $script:OverlayWarned    = $false
@@ -2025,7 +2025,7 @@ function Reload-ConfigIfChanged {
     if ($new.launch_mode -and ([string]$new.launch_mode -ne $script:LaunchMode)) {
         Write-Log 'config.json 中 launch_mode 有变更，需要重启看门狗才生效' 'WARN'
     }
-    if ($new.sakura -and $null -ne $new.sakura.cache_days) { $script:SakuraCacheDays = [int]$new.sakura.cache_days }
+    if ($new.sakura -and $null -ne $new.sakura.cache_days) { $script:SakuraCacheDays = [double]$new.sakura.cache_days }
     $script:Cfg           = $new
     $script:MinK          = [double]$new.speed.min_kbs
     $script:ThrEvery      = [int]$new.speed.throughput_every_seconds
@@ -2281,7 +2281,30 @@ function Invoke-SakuraCapture {
     } else {
         Write-Log 'SakuraCat 配置抓取失败，将回退到前端模式' 'WARN'
     }
+    [void](Repair-SakuraDns)
     return $captured
+}
+
+function Repair-SakuraDns {
+    # 机场节点域名会被国内 UDP DNS 投毒：拿到毒 IP 后 TLS 直接被重置(EOF)，整侧节点全灭。
+    # 只保留 DoH/DoT 解析器，缓存每次过期/复用时都修一遍。
+    if (-not (Test-Path $script:SakuraCoreCfgFile)) { return $false }
+    try {
+        $j = Get-Content $script:SakuraCoreCfgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if (-not $j.dns -or -not $j.dns.servers) { return $false }
+        $changed = $false
+        for ($i = 0; $i -lt $j.dns.servers.Count; $i++) {
+            $s = $j.dns.servers[$i]
+            if ($s.type -eq 'group' -and $s.servers) {
+                $keep = @($s.servers | Where-Object { $_ -notlike '*udp*' })
+                if ($keep.Count -gt 0 -and $keep.Count -ne @($s.servers).Count) { $s.servers = $keep; $changed = $true }
+            }
+        }
+        if (-not $changed) { return $false }
+        [System.IO.File]::WriteAllText($script:SakuraCoreCfgFile, ($j | ConvertTo-Json -Depth 40), $U8NoBom)
+        Write-Log 'SakuraCat 配置已去掉 UDP DNS（只留 DoH/DoT），避免毒 IP 打空整侧节点' 'EVT'
+        return $true
+    } catch { return $false }
 }
 
 function Test-SakuraCfgValid {
@@ -2299,6 +2322,7 @@ function Test-SakuraCacheUsable {
 }
 
 function Get-SakuraCoreConfig {
+    [void](Repair-SakuraDns)
     if (Test-Path $script:SakuraCoreCfgFile) {
         $age = ((Get-Date) - (Get-Item $script:SakuraCoreCfgFile).LastWriteTime).TotalDays
         if ($age -le $script:SakuraCacheDays -and (Test-SakuraCfgValid)) {

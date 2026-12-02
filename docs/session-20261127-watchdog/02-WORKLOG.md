@@ -636,3 +636,10 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - 实锤的坑：新文件 push 后 `raw.githubusercontent.com` 可能还 404 数十秒（CDN 滞后，API 已经能看到文件）。安装器只会报“下载失败”，重跑一次即可，不会装一半。
 - 本机验证：临时 HOME + 假 apt 跑通 `install.sh --once --dry-run` → 拉两个脚本、保留 config、自检 7/7、控制口 200、exec `start.sh` 起控制器；锁存在时再跑一次得到“已在运行”。
 - 未验证：Termux:Widget 在 MIUI 上的后台存活与静默日志。
+
+### 续（2026-12-02 20:52–20:55）PR #2 合并 + Redmi 真机验收
+- 上游只有 1 个待处理 PR（#2，作者 `t282410t-ctrl`）：`.pid` 验活清残留锁 + 新增 `stop.sh`。合并时改三处：`alive()` 只认 `kill -0`（原实现 grep `/proc/pid/cmdline` 里的目录名，`cd 目录 && bash start.sh` 这种相对路径启动会误判成“残留”，实测会起第二个实例）、删掉 `mkdir` 前多余的 `rm -rf`（破坏原子性，两个并发启动可双双建锁成功）、`--force` 加“可能同时跑两个”的警示。`.gitignore` 补 `android/.pid`，README 补 `stop.sh`/`--force`。
+- 真机验收（adb + `run-as com.termux`，这台机器 Termux 是 debuggable，可直接写 app 私有目录）：`--once --dry-run` 判“保”（120ms vs 119ms）；把 `latency_gate_ratio` 降到 1.0 强制走探针 → 69 KB/s vs 149 KB/s（2.16 倍）→ 待确认 1/3；随后两轮候选变化使确认计数归零（防抖符合预期）；把 `margin`/`confirm_cycles` 放松到 1.0/1 跑一轮 → 真实切换 `日本 AnyTLS 04`（175ms/108KB/s）→ `新加坡 AnyTLS 01`（117ms/150KB/s，1.39 倍），客户端选择器确实跟着变，`.state` 落盘。
+- `start.sh`/`stop.sh` 真机联测：起实例写 `.lock` + `.pid`；实例在跑时再启动得到“已在运行（pid 4305）”；`stop.sh` 收尾后无进程、无锁，`.state` 保留。
+- 坑：`run-as` 下没有 Termux 的 PATH，自检会误报“缺少 curl”，带上 `PATH=/data/data/com.termux/files/usr/bin` 即正常；`run-as com.termux jq` 直接 exec 被 SELinux 拒（`Permission denied`），配置改在本机生成再灌进去；`stop.sh` 的 TERM 大概率“没退”——循环里的 `sleep` 挡住了 trap，3 秒后 KILL 兜底，属正常现象（代码没改，靠 stop.sh 收尾）。
+- 更新检查这次真跑了一次（`.last_update` 原本不存在，`now - 0` 必然越过阈值），从 GitHub raw 拉到同版本 `watchdog.sh`（哈希一致），之后 168 小时内不再联网。

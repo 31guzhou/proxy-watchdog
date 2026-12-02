@@ -1544,6 +1544,8 @@ $script:HealthSakura   = -1
 $script:HealthTotal    = 3
 $script:HealthMinOk    = 2
 $script:HealthAt       = [datetime]::MinValue
+$script:HealthClashAt  = [datetime]::MinValue
+$script:HealthSakuraAt = [datetime]::MinValue
 $script:LastHealthTry  = [datetime]::MinValue
 $script:LastUpFails    = 0        # 上一轮看到的中转上游失败计数(用于算增量)
 function Read-HealthConfig {
@@ -2824,7 +2826,11 @@ function Measure-HealthSide {
 function Set-HealthResult {
     param([string]$Sk, [int]$Ok)
     if ($Ok -lt 0) { return }
-    if ($Sk -eq 'clash') { $script:HealthClash = $Ok } else { $script:HealthSakura = $Ok }
+    if ($Sk -eq 'clash') {
+        $script:HealthClash = $Ok; $script:HealthClashAt = Get-Date
+    } else {
+        $script:HealthSakura = $Ok; $script:HealthSakuraAt = Get-Date
+    }
     $script:HealthAt = Get-Date
 }
 
@@ -2836,15 +2842,29 @@ function Get-HealthOf {
 }
 
 function Test-HealthFresh {
+    param([string]$Sk = '')
     if (-not $script:HealthEnabled) { return $false }
     if ($script:HealthTotal -lt 1) { return $false }
-    if ($script:HealthAt -eq [datetime]::MinValue) { return $false }
-    return (((Get-Date) - $script:HealthAt).TotalSeconds -lt ($script:HealthEvery * 3 + 15))
+    $at = $script:HealthAt
+    if ($Sk) {
+        $at = if ($Sk -eq 'clash') { $script:HealthClashAt } else { $script:HealthSakuraAt }
+    }
+    if ($at -eq [datetime]::MinValue) { return $false }
+    return (((Get-Date) - $at).TotalSeconds -lt ($script:HealthEvery * 3 + 15))
+}
+
+# 空闲侧也要定期体检: 只测当前侧的话, 另一侧的数字会一直停在启动那一次(显示 S=0/3 但实际早就好了)
+function Test-HealthStale {
+    param([string]$Sk)
+    if (-not $script:HealthEnabled) { return $false }
+    $at = if ($Sk -eq 'clash') { $script:HealthClashAt } else { $script:HealthSakuraAt }
+    if ($at -eq [datetime]::MinValue) { return $true }
+    return (((Get-Date) - $at).TotalSeconds -ge ($script:HealthEvery * 4))
 }
 
 function Test-SideSick {
     param([string]$Sk)
-    if (-not (Test-HealthFresh)) { return $false }
+    if (-not (Test-HealthFresh $Sk)) { return $false }
     $h = Get-HealthOf $Sk
     return ($h -ge 0 -and $h -lt $script:HealthMinOk)
 }
@@ -3590,13 +3610,16 @@ try {
                     if ($upFailsDelta -gt 0) {
                         Write-Log ("浏览器侧中转失败 {0} 次(累计 {1})" -f $upFailsDelta, $upFailsTotal) 'WARN'
                     }
+                    $hOthKey = if ($curKey -eq 'clash') { 'sakura' } else { 'clash' }
                     if ($hCurNow -ge 0 -and $hCurNow -lt $script:HealthMinOk) {
                         # 当前侧疑似坏线: 马上测另一侧, 好让选边逻辑在同一轮就能换过去
-                        $hOthKey = if ($curKey -eq 'clash') { 'sakura' } else { 'clash' }
                         $hOthNow = Measure-HealthSide $hOthKey
                         Set-HealthResult $hOthKey $hOthNow | Out-Null
                         Write-Log ("真实连通性: 当前侧 {0} 只有 {1}/{2} 站点可用 (另一侧 {3}/{2})" -f `
                             $curKey, $hCurNow, $script:HealthTotal, $hOthNow) 'WARN'
+                    } elseif (Test-HealthStale $hOthKey) {
+                        # 空闲侧也隔一阵测一次(~2 分钟, 三个站点各读首包), 免得状态行里的 S=x/3 永远是旧的
+                        Set-HealthResult $hOthKey (Measure-HealthSide $hOthKey) | Out-Null
                     }
                 }
             }

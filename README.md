@@ -17,6 +17,7 @@
 | 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a service**） |
 
 > **克隆即用 / Clone and run**：三端都是「克隆 → 运行一次 -Setup（或直接启动）→ 双击启动」，客户端装在哪、端口多少、订阅组叫什么由脚本自己探测；本机差异写在 config.local.json（git 忽略）。详见 **[QUICKSTART.md](QUICKSTART.md)**。
+> **文档地图 / Doc map**：上手 [QUICKSTART.md](QUICKSTART.md) · 出问题 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · 为什么这么设计 / 踩过的坑 [PITFALLS.md](PITFALLS.md)
 
 > **macOS 版快速上手 / macOS quick start**
 >
@@ -114,7 +115,7 @@ That's all three. Wait **20–40 s** after starting until the window prints `就
 ```
 
 1. 启动两个代理**内核**（不启动它们的图形界面），
-2. 每 10 秒给两侧做延迟探测，每 120 秒做一次吞吐测速（各下 200 KB），
+2. 每 10 秒给两侧做延迟探测，每 300 秒做一次吞吐测速（各下 200 KB），
 3. 谁快（且尊重"优先奶云"的规则）就把 17890 / 17891 的中转指向谁，
 4. 当前侧连续 3 次变慢 → 调它的 API 批量测节点延迟，切到最快的那个，
 5. 代理进程崩了自动拉起；系统代理被别的软件改掉，每轮自动纠正，
@@ -123,11 +124,30 @@ That's all three. Wait **20–40 s** after starting until the window prints `就
 **English**
 
 1. It launches the two proxy **cores** (without their GUI front-ends).
-2. Every 10 s it probes latency on both sides; every 120 s it measures throughput (200 KB per side).
+2. Every 10 s it probes latency on both sides; every 300 s it measures throughput (200 KB per side).
 3. Whichever side is faster (respecting the "prefer MilkCloud" rule) becomes the backend of the 17890 / 17891 relays.
 4. If the active side is slow 3 cycles in a row, it calls that side's control API to latency-test all nodes and switches to the best one.
 5. If a proxy process dies it is restarted automatically; if another program rewrites the system proxy, it is corrected every cycle.
 6. When you press Q / Ctrl+C / close the window, it stops the relay, gracefully shuts down the cores and restores the system proxy — **no leftovers**.
+
+### 能力一览 / Capabilities
+
+| 能力 / Capability | 一句话 / In one line |
+|---|---|
+| 双内核自动选边 / automatic side selection | 吞吐为主判据、真实连通性可否决、偏好侧有 1.9 倍滞回，附 2 轮确认 |
+| 侧内节点轮换 / node rotation | 调控制 API 并发测所有节点，失败节点进 5 分钟黑名单，切换 30 秒防抖 |
+| 真实连通性体检 / real-site health | 3 个真实站点，< 2/3 判坏线并立即切边；启动时可否决测速结论 |
+| 出口国别守护 / exit-country guard | 每侧出口 IP/国别进状态行；当前侧可用时拒绝切到被判国内的出口 |
+| 上游失败感知 / upstream failure sensing | 中转层统计上游连接失败次数，涨了立刻体检，不等周期 |
+| 前置规则 / prepend rules | 自定义规则插到订阅最前面，修"域名被判直连导致地区不符"（z.ai） |
+| 订阅刷新 / subscription refresh | `sakura.sub_url` 每次启动刷新节点地址，机场换域名不再整侧 502 |
+| 流量记账 / traffic accounting | 中转层零额外开销记上下行 + 查机场账号额度；状态行显示今日用量 |
+| 克隆即用 / clone and run | 自动探测客户端路径/端口/订阅组；本机差异写 `config.local.json`；`-Setup` 向导 |
+| 强杀安全 / hard-kill safety | 内核在 Job Object；独立守护 1~3 秒还原系统代理；系统代理做备份/探测式还原 |
+| 干净停止 / clean stop | 6 步停止脚本（优雅 → 强杀 → 端口 → 代理 → 状态 → 汇总），退出码 0 = 干净 |
+| 单窗口前台 / one foreground window | 无托盘、无服务、**绝不自启**；关窗即退 |
+| 配置热加载 / hot reload | 阈值、测速源、间隔改完下一轮生效；端口类需重启 |
+| 三端 / three platforms | Windows（PowerShell 5.1）、macOS（Python 3，`mac/`）、Android/Termux（`android/`） |
 
 ---
 
@@ -191,14 +211,7 @@ Two first-run behaviours:
 | **Ctrl+C** | 标准中断，走同一套完整清理 |
 | **直接关窗口 / 任务管理器强杀** | 也安全：内核放在 **Job Object**（`KILL_ON_JOB_CLOSE`）里，看门狗进程一消失，两个内核会被系统**连带杀死**；关窗口还会顺带还原系统代理、清掉状态文件。**即使是被任务管理器"结束任务"这种完全没机会执行代码的强杀**，独立运行的"异常退出守护"（`proxy-guard.ps1`）也会在 1~3 秒内还原系统代理、清状态文件、收掉遗留内核 |
 
-> **v3.4 起有"异常退出守护"，v3.7 起它真正脱离进程树**：接管系统代理后，看门狗会拉起**隐藏进程** `proxy-guard.ps1`。v3.7 起它**用 WMI 创建**（父进程是 `WmiPrvSE.exe`，不是看门狗的子孙），因此不会被"结束进程树"、也不会被**启动看门狗的那个宿主程序退出/重启**连带杀掉。
-> 它每秒检查看门狗是否还活着：**正常退出** → 立刻自行消失（不留进程）；**被强杀** → 调用 `watchdog.ps1 -RepairNetwork` 还原系统代理 + 清残留 + 强停遗留内核，然后退出（实测静默强杀后 **3 秒内**代理已还原为直连）。看门狗还每分钟巡检一次，守护若被杀会自动重新拉起。
-> 所以"关了代理、浏览器却报『检查代理服务器和防火墙』"不会再发生。守护自己的日志在 `logs\guard_YYYYMMDD.log`。
->
-> **v3.8 起守护进程「无窗口」**：守护用 `CREATE_NO_WINDOW` 创建，**不占任何控制台窗口**，所以任务栏/Windows Terminal 里只会有一个窗口（看门狗本身）。
-> 历史说明：v3.7 用 WMI 创建守护时没带窗口标志，系统会额外分配一个控制台 —— 在"默认终端 = Windows Terminal"的机器上表现为**凭空多出一个黑窗口**（有时反复出现，因为守护被重建一次就弹一个）。v3.8 已从根上消除，并顺带修好"WMI 创建进程命令行读不到导致停止脚本杀不掉守护"的残留问题。
->
-> **v3.7 新增 `start-detached.ps1`（给自动化用）**：看门狗若从**命令运行器 / IDE / 自动化宿主**里启动，会继承宿主的进程树；宿主一旦重启，整棵树可能被**静默强杀**（连关窗处理器都来不及跑），注册表就残留指向死端口的 `ProxyEnable=1`。用 `start-detached.ps1` 启动（WMI 创建 → 父进程 `WmiPrvSE`）可避开这种连带。用户手动双击 `启动看门狗.cmd` 不受此影响。
+> **强杀也安全**：两个内核在 Job Object 里（看门狗一消失就被系统杀掉），另有独立守护进程（WMI 创建、**无窗口**、不随宿主进程树死）在 1~3 秒内还原系统代理、清状态、收遗留内核。为什么这样设计、踩过哪些坑，见 [PITFALLS.md](PITFALLS.md) 的 A 组。
 
 正常停止（Q / Ctrl+C / 停止脚本）依次做：
 
@@ -238,11 +251,7 @@ Four stop methods, all ending with "cores + relays + system proxy cleaned up":
 | **Ctrl+C** | Standard interrupt, same full cleanup |
 | **Close the window / kill from Task Manager** | Also safe: both cores live in a **Job Object** (`KILL_ON_JOB_CLOSE`), so the OS kills them the moment the watchdog process disappears; closing the window also restores the proxy and drops the state files. Even a hard Task Manager kill — with no chance to run cleanup code — is covered by the **exit guard** (`proxy-guard.ps1`) described below |
 
-> **Since v3.4 there is an "exit guard"; since v3.7 it truly lives outside the process tree**: after taking over the system proxy, the watchdog starts the hidden `proxy-guard.ps1`. From v3.7 it is created **through WMI** (parent = `WmiPrvSE.exe`, so it is not a descendant of the watchdog), which means neither "end process tree" nor a **restart of the host program that launched the watchdog** can take it down. Every second it checks whether the watchdog is still alive: normal exit → it disappears immediately; hard kill → it runs `watchdog.ps1 -RepairNetwork`, which restores the system proxy, cleans the leftovers and force-stops orphan cores, then exits (measured: the proxy is back to direct **within 3 s** of a silent hard kill). The watchdog also re-spawns it within a minute if it ever disappears. That is why "I turned the proxy off and the browser now says *checking the proxy server and firewall*" can no longer happen. Its log is `logs\guard_YYYYMMDD.log`.
->
-> **New in v3.8 — the exit guard is windowless**: it is created with `CREATE_NO_WINDOW`, so it occupies **no console window at all**; you will only ever see one window (the watchdog). Historically v3.7 created it through WMI without window flags, which made Windows allocate an extra console — on machines whose default terminal is Windows Terminal that showed up as **an extra black window popping out of nowhere** (repeatedly, once per guard rebuild). Fixed at the root in v3.8, together with a leftover-guard bug (WMI-created processes report an empty command line, so the stop script could not identify them).
->
-> **New in v3.7 — `start-detached.ps1` (for automation)**: a watchdog started from a **command runner / IDE / automation host** inherits that host's process tree. If the host restarts, the whole tree can be **silently killed** (not even the console-close handler runs) and the registry keeps `ProxyEnable=1` pointing at a dead port. `start-detached.ps1` launches it via WMI (parent `WmiPrvSE`), which avoids that. Double-clicking `启动看门狗.cmd` yourself is unaffected.
+> **Hard-kill safe**: both cores live in a Job Object (the OS kills them the moment the watchdog disappears), and a separate guard process (created via WMI, **windowless**, not in the watchdog's process tree) restores the system proxy, clears state and reaps orphan cores within 1–3 s. Why it is built this way: [PITFALLS.md](PITFALLS.md), group A.
 
 A normal stop performs, in order: stop the relays → gracefully shut down both cores (`taskkill` without `/F`, force-kill only after 2.5 s) → **probe-based** system-proxy restore (restore if the original port is alive, otherwise disable it) → restore `verge.yaml` and the Clash controller secret field by field → delete the runtime files in `state\` → close the job object (anything left inside is terminated).
 
@@ -378,7 +387,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 
 **中文**
 
-**问题**：只拿"吞吐"和"单点延迟"判断一条线路好不好，会漏掉一种很常见的坏法——**节点半死**：测速文件（大文件 CDN）还能跑几百 KB/s，但真实站点大面积打不开（握手失败、代理返回 502）。这时看门狗会认为"这条线很棒"而一直不切，用户看到的就是**浏览器打不开、看门狗却显示一切正常**。
+**为什么还要一层体检**：吞吐和单点延迟只能证明"大文件那条路通"，证明不了"网页能打开"。体检补的就是这一层（来龙去脉见 [PITFALLS.md](PITFALLS.md) 的 B1）。
 
 **做法**：看门狗每 **30 秒**（或中转出现上游失败、当前侧探测失败时立刻）用 **3 个真实站点**过一遍当前侧：`gstatic/generate_204`、`baidu.com`、`bing.com`，数"通了几个"。
 
@@ -391,7 +400,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 
 **English**
 
-**Problem**: judging a line only by *throughput* and a *single latency probe* misses a very common failure — a **half-dead node**: the big-file speedtest CDN still streams a few hundred KB/s while real sites mostly fail (TLS handshakes fail, the proxy answers 502). The watchdog then believes the line is excellent and never switches — the user sees a **broken browser while the status line says everything is fine**.
+**Why a health pass on top of throughput**: throughput and a single latency probe only prove that the big-file route works, not that pages open. The health pass covers that gap (background: [PITFALLS.md](PITFALLS.md), B1).
 
 **Fix**: every **30 s** (or immediately when relay upstream connections fail or the active side's probe fails) the watchdog opens **3 real sites** through the active side — `gstatic/generate_204`, `baidu.com`, `bing.com` — and counts how many succeed.
 
@@ -535,6 +544,7 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `README.md` | 本手册 / this manual |
 | `QUICKSTART.md` | 克隆即用的三行上手 / three-command quick start |
 | `TROUBLESHOOTING.md` | **遇到问题先看这里**：症状 → 自查 → 处理 / symptom → check → fix |
+| `PITFALLS.md` | 踩坑与适配记录：每个设计决策背后的问题、定位过程、验证方法 / incidents, diagnostics and the evidence behind each design decision |
 | `.gitignore` | 版本库忽略规则：`logs\`、`state\` 不入库 / VCS ignores `logs\` and `state\` |
 | `docs\` | 会话文档快照与文档目录说明 / session-doc snapshots and the docs index |
 | `logs\` | 运行日志 / logs |
@@ -672,32 +682,19 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 > ⚠️ **也别只看进程名**：命令行里带 `watchdog.ps1` 的进程会误报（比如你自己开的 shell）。
 > ⚠️ **Do not judge by process name**: any shell whose command line contains `watchdog.ps1` gives a false positive.
 
-### 症状 → 处理 / Symptom → action
+### 症状 → 处理（只列最常见的，全表见手册）
 
-| 症状 / Symptom | 原因 / Cause | 处理 / Action |
-|---|---|---|
-| **关掉代理后浏览器打不开网页，报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED`** | 关得太"硬"（任务管理器结束任务、控制台宿主崩溃）：系统代理还开着并指向已死的 17890，而中转已随作业对象消失 / hard kill left `ProxyEnable=1` pointing at a dead 17890 | **v3.4 起不用管**：异常退出守护会在 1~3 秒内自动还原代理（看 `logs\guard_YYYYMMDD.log`）；万一没生效，双击 `恢复网络.cmd` / auto-fixed since v3.4; otherwise run `恢复网络.cmd` |
-| **任务栏/终端里多出一个黑窗口（标题是 `…\WindowsPowerShell\v1.0\powershell.exe`，里面全黑）** | 那是**异常退出守护**的控制台。v3.7 用 WMI 创建守护时没带窗口标志 → 系统多分配一个控制台；本机默认终端是 Windows Terminal，于是多一个窗口；守护每次被重建就再弹一个 / the exit guard's own console (v3.7 created it without window flags) | **v3.8 已修**：守护用 `CREATE_NO_WINDOW` 创建，不占任何窗口。升级后只会剩看门狗一个窗口；确认方法：`(Get-Process OpenConsole).Count` 应为 1 / fixed in v3.8; verify `OpenConsole` count is 1 |
-| **看门狗明明在跑、也没人碰它，代理却突然坏了；日志在某个时刻"凭空断掉"，没有 `[STOP]` / 没有 `[STAT]`** | **静默强杀**：看门狗是从某个**宿主程序**（命令运行器 / IDE / 自动化代理）里启动的，宿主退出或重启时把整棵进程树连带终止，连关窗处理器都不给机会，注册表残留 `ProxyEnable=1` + 死端口。v3.7 实测：2026-11-28 23:15:5x 因宿主重启触发 / **silent hard kill**: the watchdog was launched by a host program which terminated its whole process tree on restart | **v3.7 起自动兜底**：守护进程用 `CREATE_NO_WINDOW` 创建（v3.8 起无窗口），宿主重启也能在 **3 秒内**还原代理并清理残留；一分钟巡检会自动补拉被杀掉的守护。**长期使用请自己双击 `启动看门狗.cmd`；自动化环境用 `start-detached.ps1`** / auto-covered since v3.7/3.8; start it yourself, or use `start-detached.ps1` from automation |
-| **看门狗明明在跑、状态行"吞吐"数字还挺好看，但浏览器大量站点打不开** | **节点半死**：测速大文件那条路由还通，真实站点的握手/多站点访问大面积失败（日志里 `Sakura=--`、体检 `S=0/3`，中转上游失败计数上涨）/ **half-dead node**: the speedtest route still works while real sites fail | **v3.5 起自动处理**：体检发现当前侧真实站点大面积不通、另一侧正常 → 立刻切边（日志 `当前侧真实连通性差`）；两侧都不通 → 自动换节点。想看现状就看状态行的 `连通 C=x/3 S=y/3` / auto-handled since v3.5; watch the `连通` field |
-| `查流量.cmd` 报「订阅地址不可用(HTTP 404)」 | 机场对 UA 校验；或订阅 token 已被轮换（在 Clash Verge 里更新过订阅）/ provider UA check, or the subscription token was rotated | 先删 `state\quota_sources.json`，再运行 `traffic.ps1 -Refresh`；仍失败就在 Clash Verge 里更新一次订阅 / delete the state file and rerun with `-Refresh` |
-| `查流量.cmd` 报「缺少面板地址」/「登录 token 可能过期」 | SakuraCat 面板地址没填，或客户端登录态过期 / panel base missing or session expired | 用 `-Refresh` 前先把 `sakura_api_base` 填进 `state\quota_sources.json`；或打开一次 SakuraCat 客户端刷新登录 / fill it in, or open the client once |
-| 状态行 `今日 C … / S …` 一直是 0 | 记账从 v3.6 才开始，且只统计经中转的流量 / accounting starts at v3.6 and only counts relayed bytes | 正常；浏览器走系统代理时会有数字，直连不算 / expected |
-| 重启电脑后"没网" | 看门狗被强杀/关机时系统代理残留指向 17890 / stale system proxy pointing at a dead 17890 | 双击 **`恢复网络.cmd`**；或直接启动看门狗（启动第一步会自愈）/ run `恢复网络.cmd`, or just start the watchdog (self-heals first) |
-| 看不到窗口 | 默认终端是 Windows Terminal，看门狗是它的一个标签页 / default terminal is Windows Terminal and the watchdog is one of its tabs | 找 WT 的标签页；或用 `停止看门狗.cmd` 停掉重来 / look for the WT tab |
-| 两侧都显示失败 | 测速源被墙/超时 / speed-test sources blocked or timing out | 看 `logs\`；在 `config.json` 的 `speed.urls` 加备用源 / check logs, add fallback downloads |
-| SOCKS5 程序连不上 | 看门狗没跑（17891 只在运行时监听）/ watchdog not running | 启动看门狗 / start it |
-| Clash 内核起不来 | 订阅 profile 缺失/损坏、端口被占 / bad profile, port taken | 看 `logs\core_clash.err.log`；确认 Clash Verge 里有一个**可用订阅**并已选中 / check the log and the active profile |
-| Sakura 内核起不来 | 缓存损坏或过期抓不到 / corrupt or stale cache | 看 `logs\core_sakura.err.log`；删 `state\sakura_core_cfg.json` 重试（会自动重抓一次）/ delete the cache and retry |
-| 启动瞬间退出并报"中转口 17890 已被其他程序占用" | 17890 真的被别的程序占用（不是看门狗残留）/ 17890 is genuinely held by another program | 看日志里"检查是否上次残留"那一段：残留会自动清；仍失败就找出占用者改 `relay_port` / the log shows the stale-cleanup attempt; if it still fails, find the owner or change `relay_port` |
-| 双击 `停止看门狗.cmd` 感觉"没反应" | 旧版只写 STOP 文件、窗口一闪就关 / old version only wrote a flag and exited immediately | v3.2 起会打印 6 步进度并停住窗口；看 `logs\stop_YYYYMMDD.log` 与退出码（0 = 干净）/ v3.2 prints 6 steps and pauses; check the log and exit code |
-| 关窗/强杀后还有 `verge-mihomo` / `core.exe` 在跑 | 旧版内核是普通子进程，父进程死了就成孤儿 / old versions left orphan cores | v3.2 起内核在 Job Object 里，看门狗一死内核必被系统杀死；残留用 `停止看门狗.cmd` 清 / v3.2 kills them via the job object; use the stop script for leftovers |
-| 日志出现"检测到另一个看门狗实例正在运行，本实例退出。"（exit 0） | 单实例互斥体 `Local\ProxyWatchdog_1_vpn`，已有实例在跑 / single-instance mutex, another instance is running | 正常现象；要重启就先 `停止看门狗.cmd` / expected; stop the old one first |
-| 系统代理老是被改回去 | 别的软件（Clash Verge GUI、VPN 客户端）在抢 / another app fights over it | 关掉那个软件的"系统代理"开关 / disable system-proxy in that app |
-| 运行中开了 Clash Verge 界面，端口乱了 | 前端又起了一个内核 / the front-end spawned another core | 停看门狗 → 关界面 → 再启动 / stop, close the GUI, start again |
-| 日志乱码 | 没加 `-Encoding UTF8` / read as ANSI | `Get-Content ... -Encoding UTF8` |
-| 关机后要等很久 | 不在看门狗职责内；看门狗本身只做毫秒级关代理 / not caused by the watchdog | 检查别的常驻程序 / look at other resident apps |
+| 症状 / Symptom | 处理 / Action |
+|---|---|
+| 浏览器报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED` | 双击 `恢复网络.cmd`（守护通常已自动修好，这是兜底） |
+| 状态行 `Sakura=--`、`连通 S=0/3`，Sakura 侧一直不通 | 多数是节点域名过期 → 填 `sakura.sub_url`（手册第 3 节） |
+| 吞吐数字好看，但浏览器大量站点打不开 | 看 `连通 C=x/3 S=y/3`；看门狗会自动切边，持续不改见手册第 4 节 |
+| 启动就退出，报「中转口 17890 已被占用」 | 手册第 6 节（残留会自动清；仍失败换 `relay_port`） |
+| 内核起不来 / 控制口 `401` | 手册第 7 节，先看 `logs\core_clash.err.log` / `core_sakura.err.log` |
+| 日志乱码 | `Get-Content xxx.log -Encoding UTF8` |
 
+> 其余场景（守护进程、关窗强杀、静默强杀、端口、推送失败、流量开销、换机器）见 **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**；每个设计背后的原因见 **[PITFALLS.md](PITFALLS.md)**。
+> The remaining cases live in **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**; the "why" behind each design decision is in **[PITFALLS.md](PITFALLS.md)**.
 `恢复网络.cmd` 只做一件事：**修系统代理**。它不启动看门狗、不动代理进程、不改内核配置缓存。
 It does exactly one thing: **fix the system proxy**. It never starts the watchdog, never touches proxy processes, never touches the config caches.
 
@@ -869,6 +866,7 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 | macOS 版说明 / macOS manual | `mac\README.md`（含客户端前置设置、8 条验收命令、回滚） |
 | **故障自查手册 / troubleshooting** | `TROUBLESHOOTING.md`（症状速查、日志取证、Sakura 域名过期怎么修） |
 | 克隆即用 / clone and run | `QUICKSTART.md` |
+| 踩坑与适配记录 / incidents | `PITFALLS.md`（为什么这样设计、每版修了什么、怎么验证） |
 
 > 目录隔离约定：会话文档只放在 `D:\exper\_session_20261127_watchdog`，程序只放在 `D:\all\1-vpn`，两边互不污染。
 > Isolation rule: session docs live only in `D:\exper\_session_20261127_watchdog`; the program lives only in `D:\all\1-vpn`.
@@ -924,10 +922,10 @@ git ls-files | ForEach-Object { git grep -n -E 'token=|eyJ|@qq\.com|uuid|subscri
 **中文**
 
 1. **没有开机自启**（刻意如此）。重启后要手动启动。
-2. 首次或缓存过期时会短启一次 Sakura 前端（约 5~10 秒窗口），无法完全避免。
+2. 已填 `sakura.sub_url` 时**不需要**前端；只有当既没有订阅链接、也没有可用快照时，才会短启一次 Sakura 前端（约 5~10 秒窗口）。
 3. `core` 模式下 Clash Verge 的 **Merge / Script / Rules 等增强层不会生效**（日志会警告；默认空模板不算）。需要这些特性请用 `launch_mode: gui`。
 4. `core` 模式下 **TUN 关闭**，只支持系统代理 / 显式代理的程序；需要全局 TUN 的设备（某些游戏、UWP 应用）用不了。
-5. 运行期间**不会**刷新 Sakura 配置缓存（避免闪窗），过期只能在下次启动时处理。
+5. 运行期间不会重建 Sakura 的配置**骨架**（避免闪窗）；节点地址按订阅刷新，骨架只在下次启动或该侧全灭时重建。
 6. 代理软件的订阅到期、账号异常，看门狗无法修复，只能切到另一侧。
 7. 常量内存约 126 MB，来自内联 C# 的运行时编译；未做 `-OutputAssembly` 缓存优化。
 8. 吞吐测速受上游节点波动影响，单次数据仅供参考，策略已用中位数/尾部速率降噪。
@@ -935,10 +933,10 @@ git ls-files | ForEach-Object { git grep -n -E 'token=|eyJ|@qq\.com|uuid|subscri
 **English**
 
 1. **No auto-start** by design; you must start it manually after a reboot.
-2. On the first run (or when the cache expires) the Sakura front-end appears for about 5–10 s; unavoidable.
+2. With `sakura.sub_url` set the front-end is **not** needed; it only appears when there is neither a subscription URL nor a usable snapshot (5–10 s).
 3. In `core` mode Clash Verge **Merge / Script / Rules overlays do not apply** (a warning is logged; default empty templates do not count). Use `launch_mode: gui` if you need them.
 4. **TUN is off** in `core` mode: only apps that use the system proxy or an explicit proxy are covered; TUN-only devices (some games, UWP apps) won't work.
-5. The Sakura config cache is **not** refreshed while running (to avoid window flashes); expiry is handled on the next start.
+5. The Sakura config **skeleton** is not regenerated while running (to avoid window flashes); node endpoints are refreshed from the subscription, the skeleton is rebuilt on the next start or when that side dies.
 6. Subscription expiry or account problems inside a proxy service cannot be fixed by the watchdog — it can only switch sides.
 7. Constant ~126 MB RSS from runtime C# compilation (no `-OutputAssembly` caching yet).
 8. Throughput numbers vary with upstream nodes; medians and tail-rate sampling are used to damp noise.
@@ -986,26 +984,15 @@ git ls-files | ForEach-Object { git grep -n -E 'token=|eyJ|@qq\.com|uuid|subscri
 4. 换一个节点（奶云里挑日本/美国节点）后再刷新页面；
 5. **出口是境外但仍然被判国内** → 看第 16.2 节：多半是该域名被订阅规则判成"直连"了。
 
-### 16.2 出口是境外却仍被判国内：域名被规则判成直连 / Overseas exit, still flagged
+### 16.2 出口是境外却仍被判国内：域名被规则判成直连
 
-2026-11-28 实测案例（`chat.z.ai`）：
-
-| 证据 | 结果 |
-|---|---|
-| `z.ai` 返回 | `307 → https://chat.z.ai/`（国际站会把域名跳到 chat.z.ai） |
-| `chat.z.ai` 解析 | `8.141.102.38 / 39.96.197.62 / 8.147.111.141 …` → **阿里云杭州（CN）** |
-| 订阅规则命中 | `/connections` 里看到 `host=chat.z.ai  rule=RuleSet/cn  chains=DIRECT` |
-| 后果 | 浏览器**直连**国内机器 → 服务器看到你真实国内 IP → 会话被 `REGION_MISMATCH` 拒绝 → 前端弹「正在为你切换到中国站点」(5 秒倒计时) |
-| 网页依据 | 前端 bundle 里 `A$=["REGION_MISMATCH",…]`，命中后弹 "Switching you to our China site"，目标 `zchat.z.ai` |
-
-**结论：这不是代理坏了，也不是浏览器没走代理**（其它域名都在走），而是这个域名被订阅里
-`RULE-SET,cn,DIRECT` 判成了国内 → 直连。修复用 `clash.prepend_rules`（见第 8 章）：
+**怎么处理**：把这个域名插到订阅规则**最前面**，强制走节点（`clash.prepend_rules`，见第 8 章）：
 
 ```json
 "prepend_rules": ["DOMAIN,chat.z.ai,奶云 MilkCloud", "DOMAIN,z.ai,奶云 MilkCloud"]
 ```
 
-重启看门狗后验证（`/connections` 应显示走节点而不是 DIRECT）：
+重启看门狗后验证 —— `/connections` 里该域名应走节点而不是 `DIRECT`：
 
 ```powershell
 # 取当前内核密钥 / take the current core secret
@@ -1014,47 +1001,23 @@ $h = @{ Authorization = "Bearer $sec" }
 (Invoke-RestMethod 'http://127.0.0.1:9097/connections' -Headers $h).connections |
     Where-Object { $_.metadata.host -like '*z.ai*' } |
     Select-Object @{n='host';e={$_.metadata.host}}, rule, @{n='chain';e={$_.chains -join ' < '}}
-# 期望: host=chat.z.ai  rule=Domain  chain=🇯🇵 日本 AnyTLS 04 < 奶云 MilkCloud
+# 期望: host=chat.z.ai  rule=Domain  chain=🇯🇵 … < 奶云 MilkCloud
 ```
 
 改完记得**硬刷新**页面（站点会把上一次 `REGION_MISMATCH` 的判断留在会话/本地存储里，必要时用无痕窗口或先登出）。
 
-> 同类判断方法：任何"出口明明是境外但仍提示地区不符"的站，先查 `/connections` 里该域名的 `rule`/`chains`；
+> 通用手法：任何"出口明明是境外但仍提示地区不符"的站点，先在 `/connections` 里查该域名的 `rule` / `chains`；出现 `DIRECT` 就是被订阅规则判成直连了。完整案例（证据链、`REGION_MISMATCH` 前端依据）见 [PITFALLS.md](PITFALLS.md) 的 D1。
 > 出现 `chains=DIRECT` 就是被订阅规则判成直连了。
 
 **English**
 
 ### 16.2 Overseas exit, yet still flagged as domestic
 
-Real case (`chat.z.ai`, 2026-11-28): `z.ai` answers `307 → https://chat.z.ai/`; `chat.z.ai` resolves to
-**Alibaba Cloud Hangzhou (CN)** addresses; the subscription's `RULE-SET,cn,DIRECT` matches the domain, so
-`/connections` shows `host=chat.z.ai rule=RuleSet/cn chains=DIRECT`. The browser therefore connects directly
-and the backend sees your real Chinese IP, rejects the session with `REGION_MISMATCH`, and the front-end shows
-the "Switching you to our China site" dialog. The proxy is not broken — that single domain is being routed
-directly by the rules. Fix it with `clash.prepend_rules` (chapter 8) and restart the watchdog; verify that
-`/connections` now shows a node instead of `DIRECT`. Hard-refresh the page afterwards (the site may cache the
-previous mismatch in session/local storage; an InPrivate window is the quickest way to be sure).
-
-Some sites (notably the international editions of Chinese products, e.g. z.ai) decide your region from your
-**exit IP** at page-load time and show "you are on the China site, redirecting…". The proxy can be up and you can
-still be classified as China, for three common reasons: (1) the node's exit IP is not where the provider claims;
-(2) HK/Macau/Taiwan IPs are mapped to "China" by some Chinese IP databases; (3) **the page was loaded before the
-proxy took effect** — SPAs decide once and never re-check, so hard-refresh after starting the watchdog.
-
-**What to do when you see the "China site" prompt** (same order as the Chinese list above):
-
-1. Check the exit IP at the end of the status line — it should be overseas (e.g. `JP`); `(国内)` means the node itself exits in China or in HK/Macau/Taiwan classified as China.
-2. **Hard-refresh the page** (`Ctrl+Shift+R`) or reopen the tab — by far the most common cause.
-3. Still flagged? Open `https://ip.sb` in the same browser: if the IP differs from the status line, the browser is not using the proxy (check Edge "System and performance → Proxy", or a proxy extension).
-4. Switch to another node (JP/US in 奶云) and reload.
-5. **Overseas exit but still flagged** → see 16.2: that domain is probably routed `DIRECT` by the subscription's China rules.
-
-Since v3.1 the watchdog probes each side's exit IP and country every `check_every_seconds` (or immediately when the
-node changes) and logs it plus appends it to the status line (`出口 135.136.140.5 JP`, with `(国内)` when classified
-as domestic). With `avoid_domestic_exit` enabled it refuses to switch to a domestic exit while the active side works.
-
-Remedy order when you see the "China site" prompt: check the exit IP in the status line → **hard-refresh the page**
-(`Ctrl+Shift+R`) → verify in the browser with `https://ip.sb` that it sees the same IP → switch to a JP/US node and reload.
+That single domain is routed `DIRECT` by the subscription's China rules (`RULE-SET,cn,DIRECT` / `GEOIP,CN,DIRECT`),
+so the browser hits a Chinese server with your real Chinese IP. Fix it with `clash.prepend_rules` (chapter 8 — the
+JSON and the `/connections` verification are in the Chinese part above), restart the watchdog, then hard-refresh the
+page (the site caches the previous mismatch in session/local storage; an InPrivate window is quickest).
+Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 ---
 
@@ -1062,21 +1025,21 @@ Remedy order when you see the "China site" prompt: check the exit IP in the stat
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
-| v3.10 | **SakuraCat 整侧 502 的真因：快照里的节点域名过期（不是 DNS 投毒）**。机场换域名后，快照里 101 个节点仍指向 `*.ioioioioioio.com`；该域名现在通配符泛解析，返回 `114.37.217.49`、`47.74.160.227`，甚至 `192.5.6.30`（a.root-servers.net）/`192.33.14.30`（c.root-servers.net）这类地址——连阿里 DoH 也这么答，所以不是投毒。节点 TCP 能握手、TLS 立刻失败 → 每轮 `Sakura=--`、`连通 S=0/3`、吞吐 `--`。修复：① 新增 `sakura.sub_url`（填在 `config.local.json`），每次启动用订阅里的 **地址/端口/密码/SNI** 覆盖快照（规则/分组仍用快照），节点全灭（连续 2 次）时自动刷新并重启该侧；② 内核起来后把前端存下的 `global` 模式改回 `rule`（原先国内流量也走节点，百度要 2.5 s）；③ 吞吐测量以探测为门槛——一侧探测不通、另一侧通就跳过它的 195 KB，周期 120 s → 300 s；④ 体检新鲜度按侧计算、空闲侧每 ~2 分钟也体检（状态行 `S=x/3` 不再是启动那一次的旧数字），且每站点只读首包（省 3/4 字节）。实测同一份骨架：改地址前 gstatic `502` 4.3 s、`S=0/3`；改后 `204` 0.061 s、`S=3/3`，出口 `103.172.183.85 / TW`。新增 `TROUBLESHOOTING.md`（自查手册，不再往 README 堆症状行） |
-| android v0.2 | **手机控制器真机验收 + PR #2 修复**：单实例锁改为「目录锁 + `.pid` 验活」，被系统 SIGKILL 后残留的 `.lock` 会在下次启动时自动清掉（旧版只能 `rmdir` 手动救）；新增 `stop.sh`（TERM → 3 秒 → KILL → 清锁），给后台/小组件起的实例一个出口；`--force` 加并发警示。**真机实测**（Redmi K80 Ultra，奶云 meta `alpha-0455d0d`）：dry-run 判「保」、两条 200 KB 探针实测 69 / 149 KB/s、真实切换 `日本 AnyTLS 04` → `新加坡 AnyTLS 01`（117ms/150KB/s，1.39 倍，客户端选择器确实跟着变）、`start.sh` 拒绝第二个实例、`stop.sh` 收尾无残留。未验证：24 h 稳定性、MIUI 后台存活 |
-| v3.9 | **SakuraCat 侧节点全灭的真因：DNS 投毒**。缓存配置里 `dns-local`/`dns-resolver` 组混着国内 UDP 解析器（223.5.5.5 等），对机场节点域名返回被投毒的 IP，sing-box 拿毒 IP 去连节点 → TLS 直接被重置（`unexpected eof`）→ 每轮探测都是 `--`、连通 0/3、吞吐 0，中转永远只走 Clash。新增 `Repair-SakuraDns`：缓存写入/复用时把 DNS 组里的 udp 解析器剔除，只留 DoH/DoT（幂等，修过就不再写）。实测同一份配置、同一批节点：修复前 走 12450 全部 502、S=0/3；修复后 探测 175–246ms、吞吐 528KB/s、S=3/3，中转自动切到 SakuraCat。另把 `cache_days` 的 `[int]` 改成 `[double]`（0.5 天这种小数才有意义）。**更正（见 v3.10）**：这次归因不完整——剔除 UDP 解析器只是让部分节点恢复，真正让整侧全灭的是快照里的节点域名过期 |
-| mac v0.1 | **macOS 移植（真机实测）**：`mac/watchdog.py` 单文件 Python 3，零第三方依赖。保留测量与选边策略（`Update-Relay` 逐条移植、真实连通性、自适应阈值、出口国别），外壳改为 `networksetup` 接管系统代理 + `signals`/`start_new_session` 退出语义 + `pgrep`/`ps` 认进程 + `lsof` 清残留口；Clash 控制口支持 **unix socket**（service 模式 TCP 9097 不监听）。守护用 `--guard` 子进程（每秒盯父进程 + 所有权标记），被强杀 2 秒内还原代理。**PR #1 真机修复**：退出还原清掉残留 `Server 127.0.0.1`、bypass 只在备份非空时写回（写空列表不可逆）、PAC 纳入备份/接管/还原、启动失败退避、`wait_side_ports` 可 Ctrl-C 打断、`.command` 加执行位并自动探测 `python3`、SakuraCat 端口 `12450`/API `39797`/内核 helper 路径对齐。合并后跟进：每轮校验 PAC 必须关闭；系统代理备份按 `sysproxy.services` 取服务。未验证：SakuraCat 侧切节点（上游 502）、睡眠唤醒、多网卡 |
-| v3.8 | **守护进程无窗口化，彻底消除"多一个黑窗口"**：v3.7 改用 WMI 创建守护时没带窗口标志 → 系统为它分配控制台；本机默认终端是 Windows Terminal，于是任务栏多出第二个黑窗口（标题 `…\WindowsPowerShell\v1.0\powershell.exe`），且守护每被重建一次就再弹一个（看门狗每分钟巡检会重建）。实测对比三种创建方式：WMI 裸创建=窗口可见、`-WindowStyle Hidden`=仍多开一个控制台会话、**`CREATE_NO_WINDOW`=无控制台窗口**。修复：新增内联 C# `WdSpawn`（`CreateProcess` + `CREATE_NO_WINDOW`），守护重启也用它创建；`proxy-guard.ps1` 里的修复子进程改用 `ProcessStartInfo.CreateNoWindow` 启动（否则修复时会弹一次窗）；顺带修 `Stop-Guardian` 对 WMI 创建进程（命令行为空）识别不到、导致残留守护的问题。验证：`OpenConsole` 计数=1、可见窗口只有 `Proxy Watchdog`、静默强杀自愈 **2.6 s** 且全程无新窗口 |
-| v3.7 | **静默强杀兜底**：定位到 2026-11-28 23:15:5x 那次"浏览器又报代理有问题"的真因——看门狗是从 DSH（命令运行器）里用 `Start-Process` 启动的，宿主在 23:16:08 重启时把整棵进程树**静默终止**（日志凭空断掉、无 `[STOP]`/`[STAT]`，关窗处理器没机会跑），注册表残留 `ProxyEnable=1` + `127.0.0.1:17890` 死端口。修复：① 异常退出守护改用 **WMI 创建**（父进程 `WmiPrvSE.exe`），不再属于看门狗进程树，宿主重启也能存活并还原代理；② 主循环每分钟**巡检守护**，被杀即重新拉起；③ 启动时打印**进程父链**并在自动化宿主下告警；④ 新增 `start-detached.ps1`（WMI 拉起的脱离式启动，自动化专用）；⑤ README 增加"宿主重启导致代理坏"的症状行与硬规则。实测：静默强杀后 **3.16 s** 自愈完成（代理还原 + 内核/端口清理 + 状态清空）。另修复：改文件后忘记补 BOM 导致 `-RepairNetwork` 解析失败（守护修复退出码 1）——BOM 必须**最后一次**写 |
-| v3.6 | **流量查询与记账**：① 中转层按后端分侧累计上下行字节（零额外流量），状态行加 `今日 C …/ S …`，退出写 `流量: 本次经中转 …`，每 60 秒原子落盘 `state\traffic.json`（今日 + 累计，强杀最多丢 1 分钟）；② 新增 `查流量.cmd` / `traffic.ps1`：一次输出**账号额度**（奶云走订阅响应头；SakuraCat 走面板 `/api/user/getSubscribe`，失败回退订阅头）与**本机记账**；③ **脱敏**：`config.json` 改用 `%APPDATA%` 环境变量（不再含本机用户名），订阅地址/面板 token 只存 `state\quota_sources.json`（gitignored），工具输出只显示域名；README 新增脱敏硬规则与提交前自检；核查 14 个历史提交均无凭据泄露。踩坑：机场按 User-Agent 校验（非 `clash-verge/*` 直接 404） |
-| v3.5 | **真实连通性体检**：新增 `config.health`（3 个真实站点 / 30 秒一轮 / 至少 2/3 通才算好线）。解决"**节点半死**"——测速大文件还能跑 487KB/s，真实站点却大面积失败，看门狗判定"可用"而永不切换，用户浏览器一片打不开（实测 Sakura 侧 `C=3/3 S=1/3`、`S=0/3`）。当前侧体检不过而另一侧正常 → **立刻切边**（优先级高于测速门槛、80% 回切比例、出口国别守护）；两侧都不通 → 触发节点轮换；启动时体检可**否决测速结论**（日志 `首轮连通性否决`）。中转新增**上游连接失败计数**（`UpstreamFails`）作为浏览器侧故障的直接证据并触发体检。状态行新增 `连通 C=x/3 S=y/3` |
-| v3.4 | **异常退出守护 `proxy-guard.ps1`**：接管系统代理后拉起一个隐藏独立进程，每秒盯看门狗 PID + 所有权标记；正常退出立刻自行消失，**被强杀（任务管理器结束任务/控制台宿主崩溃）则在 1~3 秒内自动执行 `watchdog.ps1 -RepairNetwork`**：还原系统代理、强停遗留内核、清状态文件。彻底解决"关掉代理后浏览器报『检查代理服务器和防火墙』"（旧版强杀时进程没机会跑清理，注册表残留 `ProxyEnable=1` → 死端口）。`-RepairNetwork` 修复模式新增；`停止看门狗.cmd` 会先收掉守护再动手（避免误判为异常退出而重复修复）；强杀回归测试新增"代理已还原 + 状态已清"断言 |
-| v3.3 | **自定义前置规则** `clash.prepend_rules`：把自定义规则插到订阅 `rules:` 最前面（优先级最高），用于修"域名被 `RULE-SET,cn,DIRECT` 判成直连导致网站看到真实国内 IP"这类问题；写入前会校验目标代理组是否存在，不存在则跳过并告警；默认已加 `DOMAIN,chat.z.ai` / `DOMAIN,z.ai` 走代理节点。新增第 16.2 节（z.ai `REGION_MISMATCH` 实测复盘） |
-| v3.2 | **停止可靠性重做**：`停止看门狗.cmd` 改为 6 步脚本（进度 / 45s 优雅等待 / 按 PID 记录强杀 / 端口确认 / 代理还原 / 状态清理 / 汇总 + 停住窗口 + 退出码）；内核放进 **Job Object**（`KILL_ON_JOB_CLOSE`），关窗、任务管理器强杀、崩溃都会**连带杀死内核**，不再有孤儿；监听句柄设为**不可继承**，消灭"幽灵端口"（父进程死了端口仍被占）；关窗处理器升级为「立即杀内核 + 还原代理 + 清状态」；启动时自动清理上次残留内核/幽灵端口；"是否在运行"改用**互斥体**判断（`停止看门狗.cmd`、`恢复网络.cmd` 同步改）；停止脚本跳过自身祖先进程链，绝不误杀调用者终端 |
-| v3.1 | 新增**出口 IP / 国别探测**（`config.geo`）：状态行显示出口 IP 与国别、日志记录、可选阻止切到国内出口；新增第 16 章说明「国内站点」判定与处置 |
-| v3 | 中英双语手册；core 模式（不起前端）；SOCKS5 中转；偏好侧策略（奶云优先）；自适应慢阈值；探测式代理还原；崩溃自愈与所有权标记；日志轮转；`恢复网络.cmd` |
-| v2 | 双内核管理、延迟/吞吐双层测量、节点轮换、系统代理守护 |
-| v1 | 单代理测速切换（每 10 秒各下 200 KB，约 3.2 GB/天） |
+| v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧 |
+| v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`） |
+| v3.8 | 守护进程无窗口（`CREATE_NO_WINDOW`） |
+| v3.7 | 静默强杀兜底（WMI 守护、`start-detached.ps1`、进程父链告警） |
+| v3.6 | 流量查询与记账、凭据脱敏、机场 UA 校验适配 |
+| v3.5 | 真实连通性体检（节点半死） |
+| v3.4 | 异常退出守护（强杀也能还原代理） |
+| v3.3 | 自定义前置规则（z.ai 被判直连） |
+| v3.2 | 停止可靠性（6 步脚本、Job Object、幽灵端口、互斥体） |
+| v3.1 | 出口 IP / 国别探测 |
+| v3 | 双语手册、core 模式、SOCKS5 中转、偏好侧、自适应阈值、日志轮转 |
+| v2 | 双内核、双层测量、节点轮换、系统代理守护 |
+| v1 | 单代理测速切换 |
+
+> 每一版踩了什么坑、怎么定位、怎么验证，都在 **[PITFALLS.md](PITFALLS.md)**；现在出问题怎么排查见 **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**。
 
 ---
 

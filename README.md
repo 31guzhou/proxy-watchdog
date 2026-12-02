@@ -13,7 +13,7 @@
 | iPad 版 / iPadOS port | **⚠️ 控制口侧已验证，iPad 侧未验证** · [`ipad/`](ipad/)：iPadOS 没有 shell，单文件 Python（只用标准库）跑在 a-Shell / iSH 里，判据与 Android 版逐条一致，同样只奶云；前提、命令与故障处理见 [`ipad/README.md`](ipad/README.md) |
 | 权限 / Privileges | **不需要管理员 / No admin required**（TUN 已强制关闭 / TUN forced off） |
 | 入口 / Entry points | HTTP `127.0.0.1:17890` · SOCKS5 `127.0.0.1:17891` |
-| 程序目录 / Program dir | Windows `D:\all\1-vpn` · macOS 仓库的 `mac/` 目录（状态与日志在 `mac/state`、`mac/logs`） |
+| 程序目录 / Program dir | **克隆到的目录**（下文命令示例统一用本机路径 `D:\all\1-vpn`）；mac / android / ipad 版在各子目录，状态与日志写在对应目录下的 `state/`、`logs/`，运行时生成、不入库 / the directory you cloned into (examples below use this machine's `D:\all\1-vpn`); the mac / android / ipad ports live in their subdirectories and write `state/` and `logs/` there at runtime (gitignored) |
 | 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a service**） |
 
 > **克隆即用 / Clone and run**：三端都是「克隆 → 运行一次 -Setup（或直接启动）→ 双击启动」，客户端装在哪、端口多少、订阅组叫什么由脚本自己探测；本机差异写在 config.local.json（git 忽略）。详见 **[QUICKSTART.md](QUICKSTART.md)**。
@@ -66,6 +66,7 @@
 13. [给 AI agent 的操作手册 / Manual for AI agents](#13-给-ai-agent-的操作手册--manual-for-ai-agents)
 14. [安全与隐私 / Security and privacy](#14-安全与隐私--security-and-privacy)
 15. [已知限制 / Known limitations](#15-已知限制--known-limitations)
+16. [出口 IP 与「国内站点」判定 / Exit IP and "China site" detection](#16-出口-ip-与国内站点判定--exit-ip-and-china-site-detection)
 
 ---
 
@@ -123,6 +124,23 @@ That's all three. Wait **20–40 s** after starting until the window prints `就
 
 **English**
 
+```
+                          ┌──────────────────────────┐
+  system proxy / browser ─►│ HTTP 127.0.0.1:17890     │──┐
+  your apps              ─►│ SOCKS5 127.0.0.1:17891   │──┤  watchdog-owned relay
+                          └──────────────────────────┘  │  (fastest wins)
+                                                        │
+                        ┌───────────────────────────────┴───────────────┐
+                        │                                               │
+              ┌─────────▼──────────┐                        ┌───────────▼─────────┐
+              │ Clash core         │                        │ Sakura core         │
+              │ verge-mihomo.exe   │                        │ core.exe (sing-box) │
+              │ mixed port 7897    │                        │ mixed port 12450    │
+              │ API 9097 (random)  │                        │ API 12440 (no auth) │
+              └────────────────────┘                        └─────────────────────┘
+                MilkCloud (monthly, default)                unlimited (backup)
+```
+
 1. It launches the two proxy **cores** (without their GUI front-ends).
 2. Every 10 s it probes latency on both sides; every 300 s it measures throughput (200 KB per side).
 3. Whichever side is faster (respecting the "prefer MilkCloud" rule) becomes the backend of the 17890 / 17891 relays.
@@ -132,26 +150,27 @@ That's all three. Wait **20–40 s** after starting until the window prints `就
 
 ### 能力一览 / Capabilities
 
-| 能力 / Capability | 一句话 / In one line |
+| 能力 / Capability | 说明 / What it does |
 |---|---|
-| 双内核自动选边 / automatic side selection | 吞吐为主判据、真实连通性可否决、偏好侧有 1.9 倍滞回，附 2 轮确认 |
-| 侧内节点轮换 / node rotation | 调控制 API 并发测所有节点，失败节点进 5 分钟黑名单，切换 30 秒防抖 |
-| 真实连通性体检 / real-site health | 3 个真实站点，< 2/3 判坏线并立即切边；启动时可否决测速结论 |
-| 出口国别守护 / exit-country guard | 每侧出口 IP/国别进状态行；当前侧可用时拒绝切到被判国内的出口 |
-| 上游失败感知 / upstream failure sensing | 中转层统计上游连接失败次数，涨了立刻体检，不等周期 |
-| 前置规则 / prepend rules | 自定义规则插到订阅最前面，修"域名被判直连导致地区不符"（z.ai） |
-| 订阅刷新 / subscription refresh | `sakura.sub_url` 每次启动刷新节点地址，机场换域名不再整侧 502 |
-| 流量记账 / traffic accounting | 中转层零额外开销记上下行 + 查机场账号额度；状态行显示今日用量 |
-| 克隆即用 / clone and run | 自动探测客户端路径/端口/订阅组；本机差异写 `config.local.json`；`-Setup` 向导 |
-| 强杀安全 / hard-kill safety | 内核在 Job Object；独立守护 1~3 秒还原系统代理；系统代理做备份/探测式还原 |
-| 干净停止 / clean stop | 6 步停止脚本（优雅 → 强杀 → 端口 → 代理 → 状态 → 汇总），退出码 0 = 干净 |
-| 单窗口前台 / one foreground window | 无托盘、无服务、**绝不自启**；关窗即退 |
-| 配置热加载 / hot reload | 阈值、测速源、间隔改完下一轮生效；端口类需重启 |
-| 三端 / three platforms | Windows（PowerShell 5.1）、macOS（Python 3，`mac/`）、Android/Termux（`android/`） |
+| 双内核自动选边 / automatic side selection | 吞吐为主判据、真实连通性可否决、偏好侧有 1.9 倍滞回，附 2 轮确认 / throughput is the primary gate, real-site health can veto, the preferred side gets 1.9× hysteresis plus 2-cycle confirmation |
+| 侧内节点轮换 / node rotation | 调控制 API 并发测所有节点，失败节点进 5 分钟黑名单，切换 30 秒防抖 / latency-tests every node through the control API, blacklists failures for 5 minutes, 30 s switch debounce |
+| 真实连通性体检 / real-site health | 3 个真实站点，< 2/3 判坏线并立即切边；启动时可否决测速结论 / 3 real sites; below 2/3 marks the line broken and switches sides at once; at startup it can overrule the speed result |
+| 出口国别守护 / exit-country guard | 每侧出口 IP/国别进状态行；当前侧可用时拒绝切到被判国内的出口 / exit IP and country per side go into the status line; refuses to switch to a domestic exit while the active side works |
+| 上游失败感知 / upstream failure sensing | 中转层统计上游连接失败次数，涨了立刻体检，不等周期 / the relay counts upstream connection failures and runs a health pass immediately instead of waiting for the period |
+| 前置规则 / prepend rules | 自定义规则插到订阅最前面，修「域名被判直连导致地区不符」（z.ai）/ custom rules go above the subscription's own rules, fixing "domain routed DIRECT, so the region check fails" (z.ai) |
+| 订阅刷新 / subscription refresh | `sakura.sub_url` 每次启动刷新节点地址，机场换域名不再整侧 502 / `sakura.sub_url` refreshes node endpoints on every start, so a rotated provider domain no longer 502s the whole side |
+| 流量记账 / traffic accounting | 中转层零额外开销记上下行 + 查机场账号额度；状态行显示今日用量 / the relay records bytes up and down at zero extra cost, provider quota is queried too, and today's usage shows in the status line |
+| 克隆即用 / clone and run | 自动探测客户端路径/端口/订阅组；本机差异写 `config.local.json`；`-Setup` 向导 / client paths, ports and subscription groups are auto-detected; per-machine differences live in `config.local.json`; `-Setup` wizard |
+| 强杀安全 / hard-kill safety | 内核在 Job Object；独立守护 1~3 秒还原系统代理；系统代理做备份/探测式还原 / cores live in a job object, a separate guard restores the system proxy within 1–3 s, and the restore itself is backup-based with a port probe |
+| 干净停止 / clean stop | 6 步停止脚本（优雅 → 强杀 → 端口 → 代理 → 状态 → 汇总），退出码 0 = 干净 / a 6-step stop script (graceful → force → ports → proxy → state → summary); exit code 0 means clean |
+| 单窗口前台 / one foreground window | 无托盘、无服务、**绝不自启**；关窗即退 / no tray icon, not a service, **never auto-starts**; closing the window exits |
+| 配置热加载 / hot reload | 阈值、测速源、间隔改完下一轮生效；端口类需重启 / thresholds, speed sources and intervals apply on the next cycle; port changes need a restart |
+| 三端 / three platforms | Windows（PowerShell 5.1）、macOS（Python 3，`mac/`）、Android/Termux（`android/`）/ Windows (PowerShell 5.1), macOS (Python 3, `mac/`), Android/Termux (`android/`) |
 
 ### 两个代理服务与邀请链接 / The two proxy services
 
 本项目只做**调度**，两个机场的账号需要自己准备。没有账号时可以用下面的邀请链接注册：
+This project only does the **scheduling**; you need accounts on the two providers yourself. If you have none, the invite links below can create one.
 
 | 服务 / Service | 定位 / Role | 邀请链接 / Invite |
 |---|---|---|
@@ -540,7 +559,10 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 
 ## 9. 文件与目录 / Files and state
 
-### 程序目录 / Program directory `D:\all\1-vpn`
+### 程序目录（Windows）/ Program directory (Windows)
+
+> 本表是 Windows 版的目录树；mac / android / ipad 版分别放在 `mac/`、`android/`、`ipad/`，文件清单见各自的 README，状态与日志同样写在各自的 `state/`、`logs/`。
+> This table describes the Windows tree; the mac / android / ipad ports keep their files under `mac/`, `android/`, `ipad/` (each has its own README) and write `state/` and `logs/` beside them.
 
 | 文件 / File | 作用 / Purpose |
 |---|---|
@@ -637,10 +659,10 @@ The status line refreshes about every **10 s** (measured average 10.2 s, max 19 
 |---|---|---|
 | 延迟探测 `generate_204` | 每 10 秒，两侧**顺序** / every 10 s, both sides **sequentially** | 约几 KB / a few KB |
 | 真实连通性体检（3 个站点）/ health check (3 sites) | 每 30 秒测**当前侧**；当前侧异常时再测另一侧 / every 30 s for the active side, plus the other side when it looks bad | 每站点几百字节 / a few hundred bytes per site |
-| 吞吐测量（下 200 KB）/ throughput (200 KB) | 每 120 秒，两侧顺序、交替先后 / every 120 s, sequential, alternating order | 约 400 KB / ~400 KB |
+| 吞吐测量（每侧 200 KB）/ throughput (200 KB per side) | 每 300 秒（默认 `throughput_every_seconds`），两侧顺序、交替先后；某侧探测不通时跳过 / every 300 s by default, sequential and alternating; a side whose probe failed is skipped | 约 390 KB / ~390 KB |
 
-合计峰值约 **275 MB/天**（旧版每 10 秒各下 200 KB，约 3.2 GB/天）。
-Total: about **275 MB/day** at peak (an earlier version downloaded 200 KB every 10 s per side ≈ 3.2 GB/day).
+合计约 **130 MB/天**，其中吞吐占大头（~112 MB/天；旧版每 10 秒各下 200 KB，约 3.2 GB/天）。把 `throughput_every_seconds` 调到 600，吞吐这部分再减半。
+Total: about **130 MB/day**, mostly the throughput samples (~112 MB/day; an earlier version downloaded 200 KB every 10 s per side ≈ 3.2 GB/day). Set `throughput_every_seconds` to 600 to halve the throughput share.
 
 **内存 / Memory**：约 **126 MB** 常驻、约 855 句柄、32 线程，长跑无增长（观察值 / observed）；主要来自运行时 `Add-Type` 编译的内联 C# 程序集。
 About **126 MB** RSS, ~855 handles, 32 threads, no growth over long runs; mostly the runtime-compiled inline C# assembly.
@@ -698,16 +720,16 @@ Test-Path 'D:\all\1-vpn\state\proxy.owned'
 > ⚠️ **也别只看进程名**：命令行里带 `watchdog.ps1` 的进程会误报（比如你自己开的 shell）。
 > ⚠️ **Do not judge by process name**: any shell whose command line contains `watchdog.ps1` gives a false positive.
 
-### 症状 → 处理（只列最常见的，全表见手册）
+### 症状 → 处理（只列最常见的，全表见手册）/ Symptom → action (common cases only; full table in the manual)
 
 | 症状 / Symptom | 处理 / Action |
 |---|---|
-| 浏览器报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED` | 双击 `恢复网络.cmd`（守护通常已自动修好，这是兜底） |
-| 状态行 `Sakura=--`、`连通 S=0/3`，Sakura 侧一直不通 | 多数是节点域名过期 → 填 `sakura.sub_url`（手册第 3 节） |
-| 吞吐数字好看，但浏览器大量站点打不开 | 看 `连通 C=x/3 S=y/3`；看门狗会自动切边，持续不改见手册第 4 节 |
-| 启动就退出，报「中转口 17890 已被占用」 | 手册第 6 节（残留会自动清；仍失败换 `relay_port`） |
-| 内核起不来 / 控制口 `401` | 手册第 7 节，先看 `logs\core_clash.err.log` / `core_sakura.err.log` |
-| 日志乱码 | `Get-Content xxx.log -Encoding UTF8` |
+| 浏览器报「检查代理服务器和防火墙」/ `ERR_PROXY_CONNECTION_FAILED` | 双击 `恢复网络.cmd`（守护通常已自动修好，这是兜底）/ double-click `恢复网络.cmd` — the guard usually fixed it already; this is the fallback |
+| 状态行 `Sakura=--`、`连通 S=0/3`，Sakura 侧一直不通 | 多数是节点域名过期 → 填 `sakura.sub_url`（手册第 3 节）/ usually expired node domains → set `sakura.sub_url` (manual §3) |
+| 吞吐数字好看，但浏览器大量站点打不开 | 看 `连通 C=x/3 S=y/3`；看门狗会自动切边，持续不改见手册第 4 节 / check `连通 C=x/3 S=y/3`; the watchdog switches sides on its own — if it does not, see manual §4 |
+| 启动就退出，报「中转口 17890 已被占用」 | 手册第 6 节（残留会自动清；仍失败换 `relay_port`）/ manual §6 — leftovers are cleaned automatically; change `relay_port` if it still fails |
+| 内核起不来 / 控制口 `401` | 手册第 7 节，先看 `logs\core_clash.err.log` / `core_sakura.err.log` / manual §7; read `logs\core_clash.err.log` / `core_sakura.err.log` first |
+| 日志乱码 | `Get-Content xxx.log -Encoding UTF8` / mojibake in logs: always pass `-Encoding UTF8` |
 
 > 其余场景（守护进程、关窗强杀、静默强杀、端口、推送失败、流量开销、换机器）见 **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**；每个设计背后的原因见 **[PITFALLS.md](PITFALLS.md)**。
 > The remaining cases live in **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**; the "why" behind each design decision is in **[PITFALLS.md](PITFALLS.md)**.
@@ -735,7 +757,7 @@ Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Setti
 | 在 `core` 模式下启动 GUI 前端 / launch the GUI front-ends in `core` mode | 用户要求不闪窗、只有终端 / no flashing windows, terminal only |
 | 在看门狗运行时手动打开两个代理界面 / open either proxy GUI while it runs | 会起第二个内核抢端口 / spawns a second core, port fight |
 | 运行期间触发 Sakura 配置抓取 / trigger a Sakura config capture at runtime | 会闪窗并阻塞主循环 / flashes a window and blocks the main loop |
-| 把项目文件搬出 `D:\all\1-vpn` / move project files out of this directory | 所有文件必须在本目录 / everything must stay here |
+| 把项目文件搬出本目录（克隆目录）/ move project files out of the clone directory | 所有文件必须在本目录 / everything must stay here |
 | 在 `.cmd` 里写中文 / put Chinese text in any `.cmd` | cmd 按 GBK 解析会错位，命令被拆断、窗口秒退（踩过两次）/ GBK parsing breaks commands |
 | 保存不带 BOM 的 `.ps1` / save a `.ps1` without a UTF-8 BOM | PowerShell 5.1 会把中文读成乱码 / mojibake or parse errors |
 | 改完不验证退出清理 / skip exit-cleanup verification after changes | 最容易回归的点 / the most common regression |
@@ -879,10 +901,10 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 | 当前状态快照 / status snapshot | `D:\exper\_session_20261127_watchdog\01-STATUS.md` |
 | 待办与改进计划 / TODO & roadmap | `D:\exper\_session_20261127_watchdog\03-TODO.md` |
 | 工作日志 / work log | `D:\exper\_session_20261127_watchdog\02-WORKLOG.md` |
-| macOS 版说明 / macOS manual | `mac\README.md`（含客户端前置设置、8 条验收命令、回滚） |
-| **故障自查手册 / troubleshooting** | `TROUBLESHOOTING.md`（症状速查、日志取证、Sakura 域名过期怎么修） |
+| macOS 版说明 / macOS manual | `mac\README.md`（含客户端前置设置、8 条验收命令、回滚）/ client prerequisites, 8 acceptance commands, rollback |
+| **故障自查手册 / troubleshooting** | `TROUBLESHOOTING.md`（症状速查、日志取证、Sakura 域名过期怎么修）/ symptoms, log forensics, expired Sakura node domains |
 | 克隆即用 / clone and run | `QUICKSTART.md` |
-| 踩坑与适配记录 / incidents | `PITFALLS.md`（为什么这样设计、每版修了什么、怎么验证） |
+| 踩坑与适配记录 / incidents | `PITFALLS.md`（为什么这样设计、每版修了什么、怎么验证）/ why it is built this way, what each version fixed, how it was verified |
 
 > 目录隔离约定：会话文档只放在 `D:\exper\_session_20261127_watchdog`，程序只放在 `D:\all\1-vpn`，两边互不污染。
 > Isolation rule: session docs live only in `D:\exper\_session_20261127_watchdog`; the program lives only in `D:\all\1-vpn`.
@@ -905,10 +927,10 @@ One command that syncs the session-docs snapshot, commits and pushes; `-q` runs 
 
 | 绝不能提交 / Never commit | 说明 / Why |
 |---|---|
-| `state\` 与 `logs\` | 含节点明文凭据、订阅缓存、运行日志 |
-| **订阅地址**（带 `token=`） | 等于账号凭据；奶云与 SakuraCat 各一条 |
-| **面板登录 token / uuid / 邮箱** | `state\quota_sources.json` 里存的就是这些，仅限本机 |
-| 本机用户名路径 | `config.json` 已改用 `%APPDATA%` 环境变量，不再出现 `C:\Users\<用户名>` |
+| `state\` 与 `logs\` | 含节点明文凭据、订阅缓存、运行日志 / plaintext node credentials, subscription caches and runtime logs |
+| **订阅地址**（带 `token=`） | 等于账号凭据；奶云与 SakuraCat 各一条 / equivalent to an account credential — one per provider |
+| **面板登录 token / uuid / 邮箱** | `state\quota_sources.json` 里存的就是这些，仅限本机 / that is exactly what `state\quota_sources.json` holds; keep it on this machine |
+| 本机用户名路径 | `config.json` 已改用 `%APPDATA%` 环境变量，不再出现 `C:\Users\<用户名>` / `config.json` now uses `%APPDATA%`-style variables, so `C:\Users\<name>` never appears |
 
 `config.json` 支持 `%APPDATA%` / `%USERPROFILE%` 这类环境变量（看门狗启动时展开），所以路径可以脱敏后入库。`查流量` 的输出**只显示域名**，从不打印 token。
 
@@ -1000,7 +1022,27 @@ git ls-files | ForEach-Object { git grep -n -E 'token=|eyJ|@qq\.com|uuid|subscri
 4. 换一个节点（奶云里挑日本/美国节点）后再刷新页面；
 5. **出口是境外但仍然被判国内** → 看第 16.2 节：多半是该域名被订阅规则判成"直连"了。
 
-### 16.2 出口是境外却仍被判国内：域名被规则判成直连
+**English**
+
+Some sites — mostly the **international** editions of Chinese companies (z.ai is one) — decide your region from your exit IP while the page loads, and if it looks Chinese they announce "you are on the China site, redirecting". **The proxy can be up and the site still calls you domestic.** Three common causes:
+
+1. **The node's exit is not in the country it claims**: the provider sells a "Hong Kong / Japan" node whose exit IP actually sits elsewhere, sometimes in a Chinese range;
+2. **HK / Macau / Taiwan and APAC IPs are filed under "China"** in Chinese IP databases (an HKT address shows as "China Hong Kong"), so a site that compares only the country field gets it wrong;
+3. **The page loaded before the proxy took effect**: a SPA decides once, on first load, and never re-checks — hard-refresh after the watchdog is running.
+
+Since v3.1 the watchdog probes the **exit country**: every `check_every_seconds` (600 s by default), or whenever the node changes, it asks each side's proxy for its exit IP and country and writes both to the log and to the status line (sample above). A domestic exit is tagged `(国内)` and, depending on config, blocks switching to it (`avoid_domestic_exit`).
+
+**When a site says it detected the China site**, in order:
+
+1. Read the exit IP at the end of the status line and confirm it is foreign (e.g. `JP`); `(国内)` means the node's exit really is domestic, or an HK/TW address that the site's database files as China;
+2. **Hard-refresh the page** (`Ctrl+Shift+R`), or close the tab and reopen it — this is the most common real cause;
+3. Still broken: open `https://ip.sb` in the browser. If the IP the browser sees differs from the status-line exit, the browser is not using the proxy (check Edge → Settings → System and performance → Proxy, and look for proxy extensions);
+4. Switch to another node (a Japan/US one in MilkCloud) and refresh again;
+5. **Foreign exit but still flagged domestic** → §16.2: the domain is most likely routed `DIRECT` by the subscription rules.
+
+### 16.2 出口是境外却仍被判国内：域名被规则判成直连 / Overseas exit, yet still flagged as domestic
+
+**中文**
 
 **怎么处理**：把这个域名插到订阅规则**最前面**，强制走节点（`clash.prepend_rules`，见第 8 章）：
 
@@ -1023,11 +1065,8 @@ $h = @{ Authorization = "Bearer $sec" }
 改完记得**硬刷新**页面（站点会把上一次 `REGION_MISMATCH` 的判断留在会话/本地存储里，必要时用无痕窗口或先登出）。
 
 > 通用手法：任何"出口明明是境外但仍提示地区不符"的站点，先在 `/connections` 里查该域名的 `rule` / `chains`；出现 `DIRECT` 就是被订阅规则判成直连了。完整案例（证据链、`REGION_MISMATCH` 前端依据）见 [PITFALLS.md](PITFALLS.md) 的 D1。
-> 出现 `chains=DIRECT` 就是被订阅规则判成直连了。
 
 **English**
-
-### 16.2 Overseas exit, yet still flagged as domestic
 
 That single domain is routed `DIRECT` by the subscription's China rules (`RULE-SET,cn,DIRECT` / `GEOIP,CN,DIRECT`),
 so the browser hits a Chinese server with your real Chinese IP. Fix it with `clash.prepend_rules` (chapter 8 — the
@@ -1041,22 +1080,24 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
-| v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧 |
-| v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`） |
-| v3.8 | 守护进程无窗口（`CREATE_NO_WINDOW`） |
-| v3.7 | 静默强杀兜底（WMI 守护、`start-detached.ps1`、进程父链告警） |
-| v3.6 | 流量查询与记账、凭据脱敏、机场 UA 校验适配 |
-| v3.5 | 真实连通性体检（节点半死） |
-| v3.4 | 异常退出守护（强杀也能还原代理） |
-| v3.3 | 自定义前置规则（z.ai 被判直连） |
-| v3.2 | 停止可靠性（6 步脚本、Job Object、幽灵端口、互斥体） |
-| v3.1 | 出口 IP / 国别探测 |
-| v3 | 双语手册、core 模式、SOCKS5 中转、偏好侧、自适应阈值、日志轮转 |
-| v2 | 双内核、双层测量、节点轮换、系统代理守护 |
-| v1 | 单代理测速切换 |
+| v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧；文档拆成 README / QUICKSTART / TROUBLESHOOTING / PITFALLS 并全部中英双语 / real fix for the Sakura side returning 502 (expired node domains → `sub_url` refresh), rule mode, the probe now gates the throughput sample, health tracked per side; docs split into README / QUICKSTART / TROUBLESHOOTING / PITFALLS, all bilingual |
+| v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`）/ first attempt on the Sakura side (DNS resolver) plus portability (`config.local.json` overlay, auto-detection, `-Setup`) |
+| v3.8 | 守护进程无窗口（`CREATE_NO_WINDOW`）/ windowless guard process (`CREATE_NO_WINDOW`) |
+| v3.7 | 静默强杀兜底（WMI 守护、`start-detached.ps1`、进程父链告警）/ cover for silent kills (WMI guard, `start-detached.ps1`, parent-chain warning) |
+| v3.6 | 流量查询与记账、凭据脱敏、机场 UA 校验适配 / traffic report and accounting, credential redaction, provider user-agent handling |
+| v3.5 | 真实连通性体检（节点半死）/ real-site health check (half-dead nodes) |
+| v3.4 | 异常退出守护（强杀也能还原代理）/ exit guard (the proxy is restored even after a hard kill) |
+| v3.3 | 自定义前置规则（z.ai 被判直连）/ custom prepend rules (z.ai routed DIRECT) |
+| v3.2 | 停止可靠性（6 步脚本、Job Object、幽灵端口、互斥体）/ reliable stop (6-step script, Job Object, ghost ports, mutex) |
+| v3.1 | 出口 IP / 国别探测 / exit IP and country probing |
+| v3 | 双语手册、core 模式、SOCKS5 中转、偏好侧、自适应阈值、日志轮转 / bilingual manual, core mode, SOCKS5 relay, preferred side, adaptive thresholds, log rotation |
+| v2 | 双内核、双层测量、节点轮换、系统代理守护 / two cores, two measurement layers, node rotation, system-proxy guard |
+| v1 | 单代理测速切换 / one proxy, speed-based switching |
+| mac v0.1 | macOS 移植：Python 单文件，同一套测速/选边，系统代理改用 `networksetup` / macOS port: single-file Python, same measurement and selection, system proxy via `networksetup` |
 
 > 每一版踩了什么坑、怎么定位、怎么验证，都在 **[PITFALLS.md](PITFALLS.md)**；现在出问题怎么排查见 **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**。
+> What each version tripped over, how it was located and how it was verified: **[PITFALLS.md](PITFALLS.md)**. What to do when something breaks now: **[TROUBLESHOOTING.md](TROUBLESHOOTING.md)**.
 
 ---
 
-*文档版本 / Doc version: 2026-12-03 · 程序 / Program: `D:\all\1-vpn\watchdog.ps1` v3.10 · `mac/watchdog.py` v0.1*
+*文档版本 / Doc version: 2026-12-03 · 程序 / Program: `watchdog.ps1` v3.10 · `mac/watchdog.py` v0.1 · 全部文档中英双语 / all docs are bilingual*

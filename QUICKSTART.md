@@ -1,18 +1,32 @@
 # 克隆即用 / Quick start
 
+**中文**
+
 三条命令之内跑起来。所有“本机的东西”（客户端装在哪、端口多少、订阅组叫什么）都由脚本自己探测，探测不到的才需要手写一行配置。
 
-## 需要什么
+**English**
+
+Up and running within three commands. Everything machine-specific — where the clients are installed, which ports they use, what the subscription group is called — is detected by the scripts themselves; only what cannot be detected needs one hand-written line of config.
+
+## 需要什么 / What is needed
+
+**中文**
 
 | | Windows | macOS | Android |
 |---|---|---|---|
-| 前置 | PowerShell 5.1+（系统自带） | Python 3（系统自带） | Termux |
-| 客户端 | Clash Verge / Clash Verge Rev | Clash Verge Rev | Clash Meta for Android 或 FlClash |
-| 一侧即可 | 是：只装一个客户端也能跑，另一侧自动禁用 | 同左 | — |
+| 前置 / Prerequisite | PowerShell 5.1+（系统自带） / built in | Python 3（系统自带） / built in | Termux |
+| 客户端 / Client | Clash Verge / Clash Verge Rev | Clash Verge Rev | Clash Meta for Android 或 FlClash / Clash Meta for Android or FlClash |
+| 一侧即可 / One side is enough | 是：只装一个客户端也能跑，另一侧自动禁用 / Yes: one client alone is enough, the other side is disabled automatically | 同左 / Same as above | — |
 
 “一侧即可”是这一版的重点：以前两边都缺一不可，现在缺哪边就自动只用另一边，不会每轮刷错误日志。
 
+**English**
+
+"One side is enough" is the point of this release: both sides used to be mandatory; now a missing side simply means only the other side is used, with no error log every cycle.
+
 ## Windows
+
+**中文**
 
 ```powershell
 git clone https://github.com/31guzhou/proxy-watchdog.git
@@ -55,7 +69,25 @@ powershell -ExecutionPolicy Bypass -File .\watchdog.ps1 -Setup
 }
 ```
 
+**English**
+
+`-Setup` prints what it found and writes **`config.local.json`** — a machine-specific override file, already gitignored (output as in the block above).
+
+Then double-click `启动看门狗.cmd`. The first start writes a log under `logs\`.
+
+Probe order: `%LOCALAPPDATA%\Programs\Clash Verge` → `%ProgramFiles%` → the `InstallLocation` / `DisplayIcon` values in the uninstall registry. A portable copy, a copy on drive D: or on any other drive is still found as long as the uninstall entry exists.
+
+**Trouble after it is running**: see [TROUBLESHOOTING.md](TROUBLESHOOTING.md) (symptom → self-check command → fix). A reboot is not the first thing to try.
+
+**The SakuraCat side needs a subscription URL**: put the link from 「复制订阅」(copy subscription) in the app into `config.local.json` (JSON above).
+
+Providers rotate node domains now and then. Running without the URL works, but it uses the snapshot SakuraCat produced last time, and one domain change makes the whole side return 502. With the URL, every start overwrites the node endpoints with the fresh ones from the subscription (rules and groups still come from the snapshot).
+
+**Manual overrides**: whatever is written in `config.local.json` is layered on top; the structure is the same as `config.json` and only the entries to change need to be written. Example (JSON above).
+
 ## macOS
+
+**中文**
 
 ```bash
 git clone https://github.com/31guzhou/proxy-watchdog.git
@@ -66,7 +98,15 @@ chmod +x *.command
 
 `mac/watchdog.py` 只依赖 `networksetup`，控制口优先找 Clash Verge 的 unix socket，找不到再退回 TCP。节点组名由控制口自己解析，不需要填。
 
+**English**
+
+Commands above: clone the repository, enter `mac`, make the launchers executable, then run `启动看门狗.command`.
+
+`mac/watchdog.py` depends only on `networksetup`; the control endpoint prefers a Clash Verge unix socket and falls back to TCP. Node group names are resolved by the control endpoint, so nothing has to be entered.
+
 ## Android
+
+**中文**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash
@@ -82,22 +122,38 @@ curl -fsSL https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/inst
 
 手机端唯一必须手填的是**订阅里那个节点组的名字**（`android/config.json` 的 `"group"`），因为各家机场叫法不同；客户端控制口地址默认 `127.0.0.1:9090`。
 
-## 常见问题
+**English**
 
-| 症状 | 处理 |
+The one-liner above installs straight from GitHub.
+
+When GitHub is unreachable, use the jsDelivr mirror instead (second command above).
+
+With no external network at all, copy the files as described under 「离线安装」(offline install) in [`android/README.md`](android/README.md).
+
+The only value that must be typed by hand on the phone is **the name of the node group inside the subscription** (`"group"` in `android/config.json`), because providers name it differently; the client control endpoint defaults to `127.0.0.1:9090`.
+
+## 常见问题 / FAQ
+
+| 症状 / Symptom | 处理 / Action |
 |---|---|
-| `-Setup` 报`[缺] Clash Verge` | 客户端没装或没装标准位置；在 `config.local.json` 里手写 `clash.app_exe` / `clash.core_exe` |
-| 端口被占用 | `-Setup` 会标出来；在 `config.local.json` 里改 `relay_port` / `socks_port` |
-| 启动后日志刷“不可用” | 该侧没装；`-Setup` 已自动把 `enabled` 写成 false，重跑一次即可 |
-| 完全没有任何节点可用 | 先确认客户端自己能连上（看它的界面），控制器只是翻选择器 |
-| 只想临时试一下 | `watchdog.ps1 -RunSeconds 30`，30 秒后自己退出并还原代理 |
+| `-Setup` 报`[缺] Clash Verge` / reports `[缺] Clash Verge` (missing) | 客户端没装或没装标准位置；在 `config.local.json` 里手写 `clash.app_exe` / `clash.core_exe` / The client is missing or not in a standard location; write `clash.app_exe` and `clash.core_exe` by hand in `config.local.json` |
+| 端口被占用 / Port already in use | `-Setup` 会标出来；在 `config.local.json` 里改 `relay_port` / `socks_port` / `-Setup` flags it; change `relay_port` / `socks_port` in `config.local.json` |
+| 启动后日志刷“不可用” / The log spams 「不可用」(unavailable) after a start | 该侧没装；`-Setup` 已自动把 `enabled` 写成 false，重跑一次即可 / That side is not installed; `-Setup` already wrote `enabled` as false, so running it once more is enough |
+| 完全没有任何节点可用 / No node works at all | 先确认客户端自己能连上（看它的界面），控制器只是翻选择器 / First confirm that the client itself can connect (check its UI); the controller only flips selectors |
+| 只想临时试一下 / A quick trial only | `watchdog.ps1 -RunSeconds 30`，30 秒后自己退出并还原代理 / `watchdog.ps1 -RunSeconds 30` exits by itself after 30 s and restores the proxy |
 
-## 文件分工
+## 文件分工 / File map
 
-| 文件 | 用途 | 入库 |
+**中文**
+
+| 文件 / File | 用途 / Purpose | 入库 / Committed |
 |---|---|---|
-| `config.json` | 通用默认值（阈值、探测地址、端口约定） | 是 |
-| `config.local.json` | 本机覆盖：客户端路径、禁用某一侧、自定义端口/前置规则 | **否**（git 忽略） |
-| `state/`、`logs/` | 运行期状态、缓存、日志（含节点凭据） | **否** |
+| `config.json` | 通用默认值（阈值、探测地址、端口约定） / Shared defaults (thresholds, probe addresses, port conventions) | 是 / Yes |
+| `config.local.json` | 本机覆盖：客户端路径、禁用某一侧、自定义端口/前置规则 / Machine overrides: client paths, disabling a side, custom ports / prepend rules | **否**（git 忽略） / **No** (gitignored) |
+| `state/`、`logs/` | 运行期状态、缓存、日志（含节点凭据） / Runtime state, caches and logs (including node credentials) | **否** / **No** |
 
 改完 `config.json` 不用重启：阈值、探测地址、间隔会热加载；端口和 `launch_mode` 需要重启。
+
+**English**
+
+Changing `config.json` needs no restart: thresholds, probe addresses and intervals are hot-reloaded; ports and `launch_mode` need a restart.

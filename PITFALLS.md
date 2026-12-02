@@ -1,15 +1,26 @@
 # 踩坑与适配记录 / Incidents & adaptations
 
+**中文**
+
 这份文档记的是**为什么现在的代码长这样**：本项目踩过的坑、当时怎么定位、怎么修、怎么验证。
 想知道"现在出问题了怎么办" → 看 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)；想知道"为什么这么设计" → 看这里。
 
 条目按主题分组，每条都给「现象 / 根因 / 处理 / 验证 / 版本」。时间线汇总在最后。
 
+**English**
+
+This document records **why the current code looks the way it does**: the pitfalls this project hit, how each was diagnosed at the time, how it was fixed, and how the fix was verified.
+For "something is broken now, what to do" → see [TROUBLESHOOTING.md](TROUBLESHOOTING.md); for "why was it designed this way" → this file.
+
+Entries are grouped by topic; each gives symptom / root cause / fix / verification / version. The timeline is summarised at the end.
+
 ---
 
-## A. 退出与清理
+## A. 退出与清理 / Exit and cleanup
 
-### A1. 关掉代理后浏览器报「检查代理服务器和防火墙」
+### A1. 关掉代理后浏览器报「检查代理服务器和防火墙」 / Browser reports "check the proxy server and firewall" after the proxy stops
+
+**中文**
 
 **现象**：`ERR_PROXY_CONNECTION_FAILED`。看门狗已经被杀掉，但系统代理还写着 `ProxyEnable=1`、
 `ProxyServer=127.0.0.1:17890`，而中转已死。
@@ -25,7 +36,24 @@
 
 **版本**：v3.4。
 
-### A2. 宿主程序重启，看门狗整棵进程树被"静默强杀"
+**English**
+
+**Symptom**: `ERR_PROXY_CONNECTION_FAILED`. The watchdog is already dead, but the system proxy still says `ProxyEnable=1`, `ProxyServer=127.0.0.1:17890`, and the relay is gone.
+
+**Root cause**: On a force-kill with the old version (End task in Task Manager, a console host crash), the process had no chance to run its cleanup code, so the registry kept a dead port.
+
+**Fix**:
+1. Both cores are put into a **Job Object** (`KILL_ON_JOB_CLOSE`), so the system kills them as soon as the watchdog process disappears;
+2. A separate **exit guard** `proxy-guard.ps1`: it is launched after the system proxy has been taken over and watches the watchdog every second; on a clean exit it removes itself, and after a force-kill it runs `watchdog.ps1 -RepairNetwork` within 1–3 s (restore the proxy + clear leftovers + force-stop orphan cores);
+3. `恢复网络.cmd` as a manual fallback (system proxy only).
+
+**Verification**: `taskkill /F` the watchdog → the browser is back to a direct connection within 3 s, and `logs\guard_YYYYMMDD.log` has an entry.
+
+**Version**: v3.4.
+
+### A2. 宿主程序重启，看门狗整棵进程树被"静默强杀" / Host restart silently kills the whole watchdog process tree
+
+**中文**
 
 **现象**：看门狗明明在跑、没人碰它，代理突然坏了；日志在某个时刻**凭空断掉**，没有 `[STOP]`、没有 `[STAT]`。
 
@@ -41,7 +69,25 @@
 
 **版本**：v3.7。
 
-### A3. 任务栏多出一个黑窗口（守护进程的）
+**English**
+
+**Symptom**: The watchdog is clearly running and nothing touches it, yet the proxy suddenly breaks; the log **stops out of nowhere** at some point, with no `[STOP]` and no `[STAT]`.
+
+**Root cause**: The watchdog was started with `Start-Process` from a command runner / IDE / automation host and **inherited the host's process tree**. When the host restarted (observed at 2026-11-28 23:16:08), it silently terminated the whole tree, and even the window-close handler never got to run.
+
+**Fix**:
+1. The guard is now created via **WMI** (parent process `WmiPrvSE.exe`, outside the watchdog's process tree), so it survives a host restart and can still restore the proxy;
+2. The main loop audits the guard every minute and relaunches it if killed;
+3. At startup the **process parent chain** is printed, and starting from an automation host raises a warning;
+4. New `start-detached.ps1` (WMI launch, for automation).
+
+**Verification**: After a silent force-kill it takes **3.16 s** to restore the proxy, clean up cores/ports and clear the state.
+
+**Version**: v3.7.
+
+### A3. 任务栏多出一个黑窗口（守护进程的） / An extra black window (the guard process) appears in the taskbar
+
+**中文**
 
 **现象**：多出一个标题为 `…\WindowsPowerShell\v1.0\powershell.exe` 的黑窗口，**反复出现**。
 
@@ -55,7 +101,23 @@
 
 **版本**：v3.8。
 
-### A4. 停止脚本"看起来没反应"、甚至误杀终端
+**English**
+
+**Symptom**: An extra black window titled `…\WindowsPowerShell\v1.0\powershell.exe`, appearing **again and again**.
+
+**Root cause**: v3.7 created the guard via WMI without window flags → the system allocated a console for it; when the default terminal is Windows Terminal this adds a window, and one more pops up each time the guard is recreated (the per-minute audit recreates it).
+
+**Fix**: Added inline C# `WdSpawn` (`CreateProcess` + `CREATE_NO_WINDOW`) to create the guard; the repair child process in `proxy-guard.ps1` also switched to `CreateNoWindow`.
+Measured comparison: raw WMI creation = visible window, `-WindowStyle Hidden` = still one extra console session, **`CREATE_NO_WINDOW` = no window**.
+Also fixed `Stop-Guardian` failing to recognise WMI processes (empty command line), which left guards behind.
+
+**Verification**: `(Get-Process OpenConsole).Count` = 1; hard rule in README section 13.3, item 1c.
+
+**Version**: v3.8.
+
+### A4. 停止脚本"看起来没反应"、甚至误杀终端 / The stop script "seems to do nothing" and may even kill the terminal
+
+**中文**
 
 **现象**：双击 `停止看门狗.cmd` 一闪而过；或看门狗卡死时停不掉；或把启动它的终端一起杀了。
 
@@ -67,7 +129,21 @@
 
 **版本**：v3.2。
 
-### A5. 幽灵端口：父进程死了端口还被占着
+**English**
+
+**Symptom**: Double-clicking `停止看门狗.cmd` just flashes past; or the watchdog is hung and cannot be stopped; or the terminal that started it is killed too.
+
+**Root cause**: The old implementation only wrote a STOP file and exited — no wait, no confirmation, no report; force-kill matched by process name and easily hit the wrong process.
+
+**Fix**: A 6-step script (progress / 45 s graceful wait / record by PID + command-line signature force-kill / port confirmation / proxy restore / state cleanup / summary + hold the window + exit code 0); it **walks and skips its own ancestor chain**; only processes whose command line contains this project's path are handled.
+
+**Verification**: `[STOP] 退出清理完成: 中转已停; 优雅关闭=2 强停=0`, exit code 0.
+
+**Version**: v3.2.
+
+### A5. 幽灵端口：父进程死了端口还被占着 / Ghost port: the port stays bound after the parent process dies
+
+**中文**
 
 **现象**：启动时报"中转口 17890 已被占用"，但没有任何进程在听。
 
@@ -77,11 +153,23 @@
 
 **版本**：v3.2。
 
+**English**
+
+**Symptom**: Startup reports "relay port 17890 is already in use", yet no process is listening.
+
+**Root cause**: The listening handle was **inherited by child processes**, so it stayed alive after the parent was killed.
+
+**Fix**: The listening handle is made non-inheritable; leftovers from the previous run are cleaned at startup; the "is it running" check now uses a **mutex** instead of the port.
+
+**Version**: v3.2.
+
 ---
 
-## B. 线路质量判断
+## B. 线路质量判断 / Judging line quality
 
-### B1. 节点半死：测速几百 KB/s，网页却打不开
+### B1. 节点半死：测速几百 KB/s，网页却打不开 / Half-dead node: a few hundred KB/s measured, yet pages do not open
+
+**中文**
 
 **现象**：日志 `Sakura=--`、状态行吞吐数字还好看，但浏览器大量站点打不开；看门狗一直不切。
 
@@ -93,7 +181,21 @@
 
 **版本**：v3.5。
 
-### B2. 低延迟无带宽：探测 30 ms、吞吐 15 KB/s
+**English**
+
+**Symptom**: The log shows `Sakura=--` and the status-line throughput still looks good, yet the browser cannot open many sites; the watchdog never switches.
+
+**Root cause**: The speed test downloads a large CDN file, and **that route works**; a real site needs DNS + TLS + multiple sites, all of which fail. Judging by throughput and single-point latency alone leads to the conclusion "this line is great".
+
+**Fix**: Since v3.5, a **real-connectivity health check** runs: every 30 s, three real sites (gstatic 204 / baidu / bing) are opened once each and the number of successes is counted; below 2/3 marks the line bad, and if the other side is good the side is switched immediately (higher priority than the throughput threshold and the switch-back ratio). The status line adds `连通 C=x/3 S=y/3`.
+
+**Verification**: With `C=3/3 S=1/3` and `S=0/3` measured live, it switches away automatically.
+
+**Version**: v3.5.
+
+### B2. 低延迟无带宽：探测 30 ms、吞吐 15 KB/s / Low latency, no bandwidth: 30 ms probe, 15 KB/s throughput
+
+**中文**
 
 **现象**：状态行 `探测 Sakura=33ms | 吞吐 Sakura=15KB/s`，看着"很快"其实下载像拨号。
 
@@ -105,7 +207,21 @@
 
 **版本**：v3.10。
 
-### B3. 选边被一次测速带跑，切走后再也回不来
+**English**
+
+**Symptom**: The status line shows `探测 Sakura=33ms | 吞吐 Sakura=15KB/s`; it looks "fast" but downloads feel like dial-up.
+
+**Root cause**: The node's TCP handshake is fast (30 ms is entirely normal for a Taiwan node), but the egress bandwidth is oversold and saturated. **Latency only proves "reachable", not "usable"**.
+
+**Fix**: Since v3.10 the priority of criteria is explicit — **throughput ≥ `min_kbs` is the primary criterion**; probing only stands in when throughput has not been measured, and the health check can veto. So 30 ms + 15 KB/s = unusable.
+
+**Verification**: On the same node, `curl -x 12450 https://proof.ovh.net/files/1Mb.dat` yields only a dozen KB/s.
+
+**Version**: v3.10.
+
+### B3. 选边被一次测速带跑，切走后再也回不来 / One throughput sample hijacks side selection, and it never switches back
+
+**中文**
 
 **现象**：启动一下子切到 Sakura（它当时 420 KB/s，Clash 102），之后按 80% 回切条件永远回不来（`102 ≥ 420×0.8` 不成立）。
 
@@ -117,7 +233,21 @@
 
 **版本**：v3.10（选边语义定型）。
 
-### B4. 状态行的 `S=x/3` 永远是启动那一次的旧数字
+**English**
+
+**Symptom**: At startup it switched to Sakura at once (420 KB/s then, Clash 102), and afterwards the 80% switch-back condition never holds (`102 ≥ 420×0.8` is false).
+
+**Root cause**: The early policy was "pure throughput first", with no preferred side, no hysteresis and no confirmation rounds.
+
+**Fix**: `prefer.side` + `stickiness` (1.25) + `relay_margin` (1.5) → switching away must cross **≈1.9×**; switching back looks at **80%**; both need **2 consecutive rounds** of confirmation.
+
+**Verification**: Log `首轮吞吐: Clash=154KB/s, Sakura=148KB/s -> 走 clash`.
+
+**Version**: v3.10 (side-selection semantics finalised).
+
+### B4. 状态行的 `S=x/3` 永远是启动那一次的旧数字 / The S=x/3 in the status line stays at the startup value forever
+
+**中文**
 
 **现象**：改完配置后 S 一直 0/3，重启才变 3/3；看着像"这侧坏了"，其实早就好了。
 
@@ -129,11 +259,25 @@
 
 **版本**：v3.10。
 
+**English**
+
+**Symptom**: After a config change S stays 0/3 until a restart, when it becomes 3/3; it looks like "this side is broken" although it recovered long ago.
+
+**Root cause**: The health check only measured the **active side**; the idle side's number was frozen at startup, which may have caught a bad moment.
+
+**Fix**: Health freshness is tracked per side; the idle side is also checked about every 2 minutes (3 sites, first packet only, ~3 KB).
+
+**Verification**: After the change S=3/3 holds continuously, with no restart needed to refresh.
+
+**Version**: v3.10.
+
 ---
 
-## C. SakuraCat 侧
+## C. SakuraCat 侧 / The SakuraCat side
 
-### C1. 整侧全灭：先是误判成 DNS 投毒，真因是节点域名过期
+### C1. 整侧全灭：先是误判成 DNS 投毒，真因是节点域名过期 / Whole side dead: first misdiagnosed as DNS poisoning, the real cause was expired node domains
+
+**中文**
 
 **现象**：每轮 `Sakura=--`、`连通 S=0/3`、吞吐 `--`；经 12450 的请求全部 `502`，TLS 直接 EOF。
 
@@ -159,7 +303,29 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.9（初诊）→ v3.10（真因 + 修复）。
 
-### C2. 前端把运行模式存成 `global`，国内流量也去耗机场额度
+**English**
+
+**Symptom**: Every round `Sakura=--`, `连通 S=0/3`, throughput `--`; every request through 12450 returns `502` and TLS ends in EOF.
+
+**First misdiagnosis (v3.9)**: The domestic UDP DNS resolver in the cached config was assumed to resolve node domains to poisoned IPs → `Repair-SakuraDns` was written to remove `*udp*` and keep only DoH/DoT. Some nodes did recover, so it was recorded as "fixed". **But the whole side was still half-broken.**
+
+**Real cause (v3.10)**: In the snapshot, 101 nodes still point to `*.ioioioioioio.com`, while the provider has moved to `*.catcat321.com` / `*.tube-cat.com`. The old domains are now **wildcard catch-alls** returning random IPs:
+
+`192.5.6.30` is a.root-servers.net and `192.33.14.30` is c.root-servers.net. **Even Ali DoH answers this way** → it is not poisoning, the domain is dead. TCP handshakes succeed and TLS fails immediately, which exactly explains the `502`.
+
+**How to tell "poisoning" from "expired domain"** (important lesson):
+- Poisoning: a domestic **UDP** lookup 🡒 wild IPs; switching to DoH (`https://dns.alidns.com/resolve`) 🡒 normal IPs;
+- Expired domain / wildcard: **both UDP and DoH return wild IPs**, and a single query returns a large set of unrelated IPs.
+
+**Fix**: Added `sakura.sub_url`; every start overwrites the snapshot with the **address/port/password/SNI** from the subscription (rules and groups still come from the snapshot); if one side has all nodes dead for 2 consecutive rounds → refresh automatically and restart that side.
+
+**Verification**: With the same skeleton, before the address change gstatic `502` 4.3 s / `S=0/3`; after it, `204` 0.061 s / `S=3/3`, exit `103.172.183.85 / TW`.
+
+**Version**: v3.9 (first diagnosis) → v3.10 (real cause + fix).
+
+### C2. 前端把运行模式存成 `global`，国内流量也去耗机场额度 / The front-end stored mode global, so domestic traffic also burned provider quota
+
+**中文**
 
 **现象**：Sakura 侧百度要 2.5 秒；体检 0/3；额度掉得快。
 
@@ -171,29 +337,51 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.10。
 
-### C3. 机场换域名这件事会反复发生
+**English**
+
+**Symptom**: On the Sakura side, Baidu takes 2.5 s; health 0/3; quota drains fast.
+
+**Root cause**: SakuraCat stores `flutter.clash_mode` as `global`, so sing-box routes **everything through the node** (even domestic sites take the long way around).
+
+**Fix**: After the core starts, `PATCH /configs {"mode":"rule"}` — domestic traffic goes direct, only foreign traffic uses the node.
+
+**Verification**: `curl -s http://127.0.0.1:12440/configs` shows `"mode":"Rule"`; Baidu drops to 60 ms.
+
+**Version**: v3.10.
+
+### C3. 机场换域名这件事会反复发生 / Provider domain changes recur
+
+**中文**
 
 **结论**：机场不定期换节点域名，任何"快照式"配置都会在某天变成废纸。所以不要试图一次性修好：保留 `sub_url` 的刷新能力，比修一次快照更重要。
 
 **衍生坑**：SakuraCat 自己的面板 token 会过期（`未登录或登陆已过期`），过期后 App 刷不出订阅、也生成不出新快照——但**订阅链接本身通常还有效**，看门狗现在只依赖订阅链接。
 
+**English**
+
+**Conclusion**: Providers change node domains from time to time; any "snapshot-style" config will become waste paper one day. So do not try to fix it once and for all: keeping the refresh capability of `sub_url` matters more than repairing a snapshot once.
+
+**Derived pitfall**: SakuraCat's own panel token expires (`未登录或登陆已过期`); after that the app cannot refresh the subscription or generate a new snapshot — but **the subscription URL itself is usually still valid**, and the watchdog now relies only on the subscription URL.
+
 ---
 
-## D. 出口 IP 与规则
+## D. 出口 IP 与规则 / Exit IP and rules
 
-### D1. 出口是境外，站点仍提示"你在国内站点"（z.ai `REGION_MISMATCH`）
+### D1. 出口是境外，站点仍提示"你在国内站点"（z.ai `REGION_MISMATCH`） / Foreign exit IP, yet the site still reports "China site" (z.ai REGION_MISMATCH)
+
+**中文**
 
 **现象**：`chat.z.ai` 打开后弹"正在为你切换到中国站点"（5 秒倒计时）；换节点也没用。
 
 **定位**（2026-11-28 实测）：
 
-| 证据 | 结果 |
+| 证据 / Evidence | 结果 / Result |
 |---|---|
 | `z.ai` | `307 → https://chat.z.ai/` |
-| `chat.z.ai` 解析 | `8.141.102.38 …` → **阿里云杭州（CN）** |
-| 订阅规则命中 | `/connections`：`host=chat.z.ai rule=RuleSet/cn chains=DIRECT` |
-| 后果 | 浏览器**直连**国内机器 → 服务器看到真实国内 IP → 会话被拒 |
-| 网页依据 | 前端 bundle 里 `A$=["REGION_MISMATCH",…]` |
+| `chat.z.ai` 解析 / `chat.z.ai` resolution | `8.141.102.38 …` → **阿里云杭州（CN）** / `8.141.102.38 …` → **Alibaba Cloud Hangzhou (CN)** |
+| 订阅规则命中 / Subscription rule match | `/connections`：`host=chat.z.ai rule=RuleSet/cn chains=DIRECT` |
+| 后果 / Consequence | 浏览器**直连**国内机器 → 服务器看到真实国内 IP → 会话被拒 / the browser connects **directly** to a domestic machine → the server sees the real domestic IP → the session is rejected |
+| 网页依据 / Page evidence | 前端 bundle 里 `A$=["REGION_MISMATCH",…]` / `A$=["REGION_MISMATCH",…]` in the front-end bundle |
 
 **根因**：不是代理坏了，也不是浏览器没走代理，而是**这个域名被订阅的 `RULE-SET,cn,DIRECT` 判成直连**。
 
@@ -211,17 +399,45 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.3。
 
-### D2. 节点出口在别的国家，或港澳台 IP 被国内库归为"中国"
+**English**
+
+**Symptom**: Opening `chat.z.ai` pops up "正在为你切换到中国站点" (a 5-second countdown); switching nodes does not help.
+
+**Diagnosis** (measured 2026-11-28):
+
+**Root cause**: The proxy is not broken and the browser is not bypassing it; **this domain is classified as a direct connection by the subscription's `RULE-SET,cn,DIRECT`**.
+
+**Fix**: `clash.prepend_rules` (prepended to the subscription's `rules:`, highest priority):
+
+The target group is validated before writing; if it does not exist the rule is skipped and a warning is logged.
+
+**Verification**: In `/connections` the domain should show `chains=🇯🇵 … < 奶云 MilkCloud` instead of `DIRECT`; then **hard-refresh** the page (the site stores the previous verdict in session/localStorage).
+
+**Same general technique**: For any site that "has a foreign exit but still reports a region mismatch", first check `rule`/`chains` for that domain in `/connections`; `DIRECT` means the rules classified it as a direct connection.
+
+**Version**: v3.3.
+
+### D2. 节点出口在别的国家，或港澳台 IP 被国内库归为"中国" / Node exit in another country, or HK/Macau/Taiwan IPs classified as "China" by domestic databases
+
+**中文**
 
 **处理**：v3.1 起每 10 分钟（或节点变化时立刻）经两侧各查一次出口 IP 与国别，写进状态行；`avoid_domestic_exit` 可在当前侧可用时**拒绝**切到被判国内的出口。`domestic_nodes` 可额外按节点名拉黑。
 
 **版本**：v3.1。
 
+**English**
+
+**Fix**: Since v3.1, every 10 minutes (or immediately when a node changes) the exit IP and country are queried through both sides and written to the status line; while the active side is usable, `avoid_domestic_exit` can **refuse** a switch to an exit classified as domestic. `domestic_nodes` can additionally blocklist nodes by name.
+
+**Version**: v3.1.
+
 ---
 
-## E. 凭据、账务与通用化
+## E. 凭据、账务与通用化 / Credentials, accounting and portability
 
-### E1. 机场按 User-Agent 校验订阅
+### E1. 机场按 User-Agent 校验订阅 / Provider validates subscriptions by User-Agent
+
+**中文**
 
 **现象**：`查流量.cmd` 报「订阅地址不可用(HTTP 404)」，同样的链接浏览器能打开。
 
@@ -231,7 +447,19 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.6。
 
-### E2. 公开仓库里的本机信息
+**English**
+
+**Symptom**: `查流量.cmd` reports "订阅地址不可用(HTTP 404)" while the same link opens in a browser.
+
+**Root cause**: The provider returns subscription content only for a UA such as `clash-verge/*` and answers 404 for everything else (anti-scraping / anti-leeching).
+
+**Fix**: All requests send `clash-verge/2.4.2` (both subscription and traffic query).
+
+**Version**: v3.6.
+
+### E2. 公开仓库里的本机信息 / Local machine details in a public repository
+
+**中文**
 
 **问题**：`config.json` 里曾直接写死 `C:\Users\<用户名>\AppData\…` 和订阅地址，仓库是 public 的。
 
@@ -243,7 +471,21 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.6。
 
-### E3. "只在一台机器上能跑" → "克隆即用"
+**English**
+
+**Problem**: `config.json` used to hard-code `C:\Users\<用户名>\AppData\…` and the subscription URL, and the repository is public.
+
+**Fix**:
+- Paths now expand the `%APPDATA%` environment variable;
+- Subscription URLs / panel tokens are stored only in `state\quota_sources.json` (gitignored), and tool output shows the host name only;
+- All 14 historical commits were checked and none leaks credentials;
+- README adds hard redaction rules and a pre-commit self-check.
+
+**Version**: v3.6.
+
+### E3. "只在一台机器上能跑" → "克隆即用" / From "runs on one machine only" to "clone and run"
+
+**中文**
 
 **问题**：早期所有路径、端口、订阅组名都写死在本机配置里，换台机器就得手改 6 个地方。
 
@@ -258,17 +500,42 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：v3.9（通用化层）。
 
-### E4. 订阅快照过期（同类问题的通用结论）
+**English**
+
+**Problem**: Early versions hard-coded every path, port and subscription group name in machine-local config; moving to another machine meant editing 6 places by hand.
+
+**Fix**:
+- `config.json` (committed, generic, paths empty) + `config.local.json` (machine overrides, gitignored) are **deep-merged**, and hot reload watches both files;
+- Auto-detection: `%LOCALAPPDATA%\Programs\Clash Verge` → `%ProgramFiles%` → uninstall registry `InstallLocation`/`DisplayIcon` (quotes stripped) → `verge-mihomo.exe` in the same directory; for Sakura it looks for `%APPDATA%\SakuraCat\…\core.exe`;
+- A side that cannot be found is set to `enabled=false`, and `Start-Side`/`Ensure-Side` return immediately instead of dragging down the other side;
+- `watchdog.ps1 -Setup` wizard: prints detection results, writes `config.local.json`, checks port usage;
+- Each of the three ports has its own [QUICKSTART.md](QUICKSTART.md).
+
+**Verification**: On a clean machine `git clone` → `-Setup` → double-click to start; a machine with only Clash Verge runs on one side automatically.
+
+**Version**: v3.9 (portability layer).
+
+### E4. 订阅快照过期（同类问题的通用结论） / Subscription snapshots expire (general conclusion for this class of problem)
+
+**中文**
 
 **结论**：凡是"应用生成一份配置、再用它连网"的设计（SakuraCat、某些客户端导出的订阅），都会遇到**快照过期**。处理办法只有两种：要么定期从源头刷新，要么别依赖快照。
 
 **版本**：v3.10。
 
+**English**
+
+**Conclusion**: Any design where "an app generates a config and then uses it to connect" (SakuraCat, subscriptions exported by some clients) runs into **snapshot expiry**. Only two remedies exist: refresh from the source periodically, or do not depend on the snapshot.
+
+**Version**: v3.10.
+
 ---
 
-## F. 多端移植
+## F. 多端移植 / Multi-platform ports
 
-### F1. Android / Termux（`android/`）
+### F1. Android / Termux（`android/`） / the Android / Termux port (`android/`)
+
+**中文**
 
 **做了什么**：把同一套测量/选边逻辑用 shell + `meta` 客户端 API 重写；`start.sh` 单实例、`stop.sh` TERM→3 s→KILL→清锁。
 
@@ -281,7 +548,22 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：android v0.2（PR #2）。
 
-### F2. macOS（`mac/`）
+**English**
+
+**What was done**: The same measurement / side-selection logic was rewritten in shell with the `meta` client API; `start.sh` is single-instance and `stop.sh` does TERM→3 s→KILL→lock cleanup.
+
+**Pitfalls hit**:
+1. The single-instance lock used a `.lock` directory + `.pid` liveness check: a stale `.lock` left by a system SIGKILL prevented the next start → changed to automatic cleanup at startup;
+2. `run-as com.termux` file writes were denied by SELinux, and the Termux PATH was missing (the self-check falsely reports "missing curl") → generate config on the PC and push it for verification;
+3. The `group` name cannot be auto-detected → must be entered manually (known limitation).
+
+**Verification**: On a Redmi K80 Ultra: dry-run decides "keep", 200 KB probes at 69 / 149 KB/s, a real switch `日本 AnyTLS 04 → 新加坡 AnyTLS 01` (117 ms / 150 KB/s, 1.39×), a second instance is rejected, `stop.sh` leaves nothing behind.
+
+**Version**: android v0.2 (PR #2).
+
+### F2. macOS（`mac/`） / the macOS port (`mac/`)
+
+**中文**
 
 **踩的坑**：
 1. service 模式下 Clash 控制口**不监听 TCP 9097**，只走 **unix socket** → 客户端要支持 unix socket；
@@ -294,53 +576,75 @@ z1.ioioioioioio.com  DoH-Ali -> 114.37.217.49
 
 **版本**：mac v0.1（PR #1）。
 
+**English**
+
+**Pitfalls hit**:
+1. In service mode the Clash controller **does not listen on TCP 9097**, only on a **unix socket** → the client must support unix sockets;
+2. `networksetup -setwebbypassproxy` with an empty list is **irreversible** → only write back when that service's backup is non-empty;
+3. Restoring must clear a stale `Server 127.0.0.1`, otherwise the browser still points at a dead port;
+4. PAC must also be covered by backup/takeover/restore, otherwise it bypasses the HTTP proxy settings;
+5. On mac, SakuraCat's ports/API differ from Windows (12450 / 39797), and the core helper path must be located separately.
+
+**Not verified**: node switching on the Sakura side (upstream 502), sleep/wake, multiple network interfaces.
+
+**Version**: mac v0.1 (PR #1).
+
 ---
 
-## G. 改代码时的坑（本项目专用）
+## G. 改代码时的坑（本项目专用） / Pitfalls when changing code (project-specific)
 
-| 坑 | 现象 | 规矩 |
+| 坑 / Pitfall | 现象 / Symptom | 规矩 / Rule |
 |---|---|---|
-| 编码 | 改完 `.ps1` 中文变乱码、或启动直接解析失败 | `.ps1` 必须 **UTF-8 with BOM**；任何"先写后补"都要把 BOM **最后一次**写 |
-| 换行 | git 提示 CRLF 将被替换 | 统一 LF；写完检查 `git diff --numstat` 只差预期行数 |
-| `.cmd` | 中文注释让 cmd 乱码/执行异常 | `.cmd` 纯 ASCII，中文放 `.ps1` |
-| 语法 | 改了却跑不起来 | 每次 `[scriptblock]::Create((Get-Content … -Raw -Encoding UTF8))` 过一遍 |
-| PowerShell | `git push` 显示红色 + `exit code 1` 以为失败 | git 往 stderr 写进度就是这表现；看 `git status -sb` 是否还 `ahead` |
-| 推送 | 直连 GitHub 超时 | 走中转：`git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=… push` |
-| 深度合并 | 热加载后 `$Cfg.clash` 变成 `Object[]` | 递归调用要用 `[void](Merge-CfgDeep …)` 吞掉返回值 |
+| 编码 / Encoding | 改完 `.ps1` 中文变乱码、或启动直接解析失败 / after an edit, Chinese in the `.ps1` turns into mojibake, or startup parsing fails outright | `.ps1` 必须 **UTF-8 with BOM**；任何"先写后补"都要把 BOM **最后一次**写 / `.ps1` must be **UTF-8 with BOM**; any "write first, patch later" flow must write the BOM **last** |
+| 换行 / Line endings | git 提示 CRLF 将被替换 / git warns that CRLF will be replaced | 统一 LF；写完检查 `git diff --numstat` 只差预期行数 / use LF only; after writing, check that `git diff --numstat` shows only the expected line counts |
+| `.cmd` | 中文注释让 cmd 乱码/执行异常 / Chinese comments make cmd output mojibake or execute incorrectly | `.cmd` 纯 ASCII，中文放 `.ps1` / keep `.cmd` pure ASCII; put Chinese in `.ps1` |
+| 语法 / Syntax | 改了却跑不起来 / edited but it does not run | 每次 `[scriptblock]::Create((Get-Content … -Raw -Encoding UTF8))` 过一遍 / run it through `[scriptblock]::Create((Get-Content … -Raw -Encoding UTF8))` every time |
+| PowerShell | `git push` 显示红色 + `exit code 1` 以为失败 / `git push` prints in red with `exit code 1`, which looks like a failure | git 往 stderr 写进度就是这表现；看 `git status -sb` 是否还 `ahead` / that is just git writing progress to stderr; check whether `git status -sb` still says `ahead` |
+| 推送 / Push | 直连 GitHub 超时 / a direct GitHub connection times out | 走中转：`git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=… push` / go through the relay: `git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=… push` |
+| 深度合并 / Deep merge | 热加载后 `$Cfg.clash` 变成 `Object[]` / after a hot reload, `$Cfg.clash` becomes `Object[]` | 递归调用要用 `[void](Merge-CfgDeep …)` 吞掉返回值 / recursive calls must swallow the return value with `[void](Merge-CfgDeep …)` |
 
 ---
 
-## H. 流量开销（一直在权衡的事）
+## H. 流量开销（一直在权衡的事） / Traffic cost (an ongoing trade-off)
+
+**中文**
 
 **结论**：探测/体检很便宜，**吞吐测速才是大头**。
 
-| 项目 | 频率 | 每次 | 约每日 |
+| 项目 / Item | 频率 / Frequency | 每次 / Per run | 约每日 / Per day (approx.) |
 |---|---|---|---|
-| 延迟探测 | 10 s | 约 0.3 KB × 2 侧 | ~5 MB |
-| 真实连通性 | 30 s | 3 站点 × 首包（约 1–2 KB） | ~6 MB |
-| 吞吐测速 | 300 s | 195 KB / 侧 | 56–112 MB |
+| 延迟探测 / Latency probe | 10 s | 约 0.3 KB × 2 侧 / ~0.3 KB × 2 sides | ~5 MB |
+| 真实连通性 / Real connectivity | 30 s | 3 站点 × 首包（约 1–2 KB） / 3 sites × first packet (~1–2 KB) | ~6 MB |
+| 吞吐测速 / Throughput test | 300 s | 195 KB / 侧 / 195 KB per side | 56–112 MB |
 
 优化过的点：探测不通的那一侧**跳过**测速（省 195 KB/次）；周期 120 s → 300 s；体检只读首包（省 3/4 字节）。
 **没做**：把吞吐测速改成"只在需要决策时测"——那样选边会依赖过期数字，暂不采纳。
 
+**English**
+
+**Conclusion**: Probing and the health check are cheap; **throughput testing is the big cost**.
+
+What was optimized: the side that fails probing **skips** the throughput test (saves 195 KB per run); the interval went from 120 s to 300 s; the health check reads only the first packet (saves 3/4 of the bytes).
+**Not done**: changing throughput testing to "measure only when a decision is needed" — that would leave side selection depending on stale numbers, so it is not adopted for now.
+
 ---
 
-## 时间线
+## 时间线 / Timeline
 
-| 版本 | 这一版主要在解决什么 |
+| 版本 / Version | 这一版主要在解决什么 / What this version mainly solved |
 |---|---|
-| v1 | 单代理测速切换（每 10 秒各下 200 KB，约 3.2 GB/天） |
-| v2 | 双内核、双层测量、节点轮换、系统代理守护 |
-| v3 | 双语手册、core 模式、SOCKS5 中转、偏好侧、自适应阈值、探测式还原、崩溃自愈、日志轮转 |
-| v3.1 | 出口 IP / 国别探测 |
-| v3.2 | 停止可靠性（6 步脚本、Job Object、幽灵端口、互斥体） |
-| v3.3 | 自定义前置规则（z.ai 直连误判） |
-| v3.4 | 异常退出守护（强杀也能还原代理） |
-| v3.5 | 真实连通性体检（节点半死） |
-| v3.6 | 流量查询与记账、脱敏 |
-| v3.7 | 静默强杀兜底（WMI 守护、`start-detached.ps1`） |
-| v3.8 | 守护进程无窗口 |
-| v3.9 | Sakura 整侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` / `-Setup`） |
-| v3.10 | Sakura 真因：节点域名过期（`sub_url` 刷新）、rule 模式、探测为门槛、体检按侧 |
-| android v0.2 | Termux 单实例锁 + `stop.sh`（PR #2，真机验收） |
-| mac v0.1 | macOS 移植（PR #1，真机验收） |
+| v1 | 单代理测速切换（每 10 秒各下 200 KB，约 3.2 GB/天） / speed-based switching on a single proxy (200 KB every 10 s, ≈3.2 GB/day) |
+| v2 | 双内核、双层测量、节点轮换、系统代理守护 / dual cores, two-layer measurement, node rotation, system-proxy guard |
+| v3 | 双语手册、core 模式、SOCKS5 中转、偏好侧、自适应阈值、探测式还原、崩溃自愈、日志轮转 / bilingual manual, core mode, SOCKS5 relay, preferred side, adaptive thresholds, probe-based restore, crash self-heal, log rotation |
+| v3.1 | 出口 IP / 国别探测 / exit IP / country probing |
+| v3.2 | 停止可靠性（6 步脚本、Job Object、幽灵端口、互斥体） / stop reliability (6-step script, Job Object, ghost port, mutex) |
+| v3.3 | 自定义前置规则（z.ai 直连误判） / custom prepend rules (z.ai direct-match misjudgement) |
+| v3.4 | 异常退出守护（强杀也能还原代理） / exit guard (restores the proxy after a force-kill) |
+| v3.5 | 真实连通性体检（节点半死） / real-connectivity health check (half-dead node) |
+| v3.6 | 流量查询与记账、脱敏 / traffic report and accounting, redaction |
+| v3.7 | 静默强杀兜底（WMI 守护、`start-detached.ps1`） / silent-kill fallback (WMI guard, `start-detached.ps1`) |
+| v3.8 | 守护进程无窗口 / windowless guard process |
+| v3.9 | Sakura 整侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` / `-Setup`） / first Sakura-side diagnosis (DNS resolver) + portability (`config.local.json` / `-Setup`) |
+| v3.10 | Sakura 真因：节点域名过期（`sub_url` 刷新）、rule 模式、探测为门槛、体检按侧 / real Sakura cause: expired node domains (`sub_url` refresh), rule mode, probe as threshold, per-side health |
+| android v0.2 | Termux 单实例锁 + `stop.sh`（PR #2，真机验收） / Termux single-instance lock + `stop.sh` (PR #2, verified on a device) |
+| mac v0.1 | macOS 移植（PR #1，真机验收） / macOS port (PR #1, verified on a device) |

@@ -149,6 +149,22 @@ That's all three. Wait **20–40 s** after starting until the window prints `就
 | 配置热加载 / hot reload | 阈值、测速源、间隔改完下一轮生效；端口类需重启 |
 | 三端 / three platforms | Windows（PowerShell 5.1）、macOS（Python 3，`mac/`）、Android/Termux（`android/`） |
 
+### 两个代理服务与邀请链接 / The two proxy services
+
+本项目只做**调度**，两个机场的账号需要自己准备。没有账号时可以用下面的邀请链接注册：
+
+| 服务 / Service | 定位 / Role | 邀请链接 / Invite |
+|---|---|---|
+| **奶云 MilkCloud** | 包月流量型，默认可选的主力 / monthly quota, the default preferred side | <https://www.naiyun.vip/i/usIFk7f5> |
+| **SakuraCat** | 不限时，作为备用侧 / time-unlimited, the backup side | <https://sakuracat-1.com/register?code=tABi7Dzl> |
+
+> 两条都是**项目作者的邀请链接**：通过它注册会给作者少量返利，**价格与直接访问官网一致**，用不用完全自愿。
+> 看门狗不绑定任何一家：`config.json` 里把某一侧 `enabled` 设成 `false`，另一侧可以单独跑。
+>
+> Both are the **project author's invite links**: signing up through them gives the author a small referral credit at
+> **the same price as going to the sites directly** — entirely optional. The watchdog is not tied to either provider:
+> set `enabled: false` for one side in `config.json` and the other runs on its own.
+
 ---
 
 ## 3. 启动 / Start

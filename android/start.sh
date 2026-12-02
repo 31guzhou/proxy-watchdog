@@ -6,19 +6,61 @@
 #
 #   bash start.sh              正常启动
 #   bash start.sh --dry-run    参数原样转给 watchdog.sh
+#   bash start.sh --force      忽略残留锁，强行启动
 #   UPDATE_HOURS=0 bash start.sh   强制先更新一次
+#
+# 锁的说明：老版本只用一个空的 .lock 目录当锁，释放全靠 trap。被系统 SIGKILL
+# （清后台、重启手机、Termux 被回收）时 trap 不执行，.lock 就永久残留 ——
+# 之后每次启动都报“已在运行”，而进程其实早就没了，还没法用 Ctrl+C 救回来。
+# 现在多写一个 .pid：启动时先 kill -0 验活，进程不在就直接清掉旧锁继续。
 set -u
 HERE=$(cd "$(dirname "$0")" 2>/dev/null && pwd)
 LOCK=$HERE/.lock
+PIDF=$HERE/.pid
 UPD=${UPDATE_HOURS:-168}          # 7 天才检查一次更新，避免每次启动都联网
 BASE=https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android
 
-# 单实例：目录锁，跨 Termux 版本都能用；Ctrl+C / 被 kill 时由 trap 收尾
-if ! mkdir "$LOCK" 2>/dev/null; then
-  echo "[watchdog] 已在运行。要重启用先关掉那个窗口（Ctrl+C）。"
+FORCE=0
+ARGS=()
+for a in "$@"; do
+  case "$a" in
+    --force) FORCE=1 ;;
+    *) ARGS+=("$a") ;;
+  esac
+done
+
+# pid 是否还活着；顺便防 PID 复用（系统把同一个 pid 给了别的进程）
+alive() {
+  [ -n "${1:-}" ] || return 1
+  kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$1/cmdline" | grep -q "proxy-watchdog" || return 1
+  fi
+  return 0
+}
+
+if [ "$FORCE" -eq 1 ]; then
+  echo "[watchdog] --force：清掉锁 $LOCK"
+  rm -rf "$LOCK" "$PIDF"
+elif [ -f "$PIDF" ] && alive "$(cat "$PIDF" 2>/dev/null)"; then
+  echo "[watchdog] 已在运行（pid $(cat "$PIDF")）。要停：bash $HERE/stop.sh"
   exit 0
+elif [ -e "$LOCK" ]; then
+  echo "[watchdog] 上次的锁是残留的（进程已不在），自动清理后继续"
+  rm -rf "$LOCK" "$PIDF"
 fi
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT INT TERM
+
+# 单实例：目录锁 + pid 文件，跨 Termux 版本都能用；Ctrl+C / 被 kill 时由 trap 收尾
+rm -rf "$LOCK" "$PIDF"
+if ! mkdir "$LOCK" 2>/dev/null; then
+  echo "[watchdog] 建锁失败：$LOCK（可用 bash start.sh --force 强制启动）"
+  exit 1
+fi
+echo $$ > "$PIDF"
+cleanup() { rm -f "$PIDF"; rmdir "$LOCK" 2>/dev/null; }
+trap cleanup EXIT
+trap 'cleanup; exit 130' INT
+trap 'cleanup; exit 143' TERM
 
 now=$(date +%s)
 last=$(cat "$HERE/.last_update" 2>/dev/null || echo 0)
@@ -34,4 +76,4 @@ if [ $((now - last)) -ge $((UPD * 3600)) ]; then
   fi
 fi
 
-bash "$HERE/watchdog.sh" "$@"
+bash "$HERE/watchdog.sh" ${ARGS[@]+"${ARGS[@]}"}

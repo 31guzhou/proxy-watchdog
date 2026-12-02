@@ -36,6 +36,8 @@ powershell -ExecutionPolicy Bypass -File .\watchdog.ps1 -Setup
 
 探测顺序：`%LOCALAPPDATA%\Programs\Clash Verge` → `%ProgramFiles%` → 卸载注册表里的 `InstallLocation`/`DisplayIcon`。所以绿色版、装在 D 盘、装在别的盘，只要注册表里有卸载项就能找到。
 
+**跑起来之后出问题**：看 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)（症状 → 自查命令 → 处理），别先重启。
+
 **SakuraCat 这一侧要填订阅链接**：把 App 里「复制订阅」拿到的链接写进 `config.local.json`：
 
 ```json

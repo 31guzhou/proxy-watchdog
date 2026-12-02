@@ -1,0 +1,300 @@
+# 故障自查手册 / Troubleshooting
+
+遇到问题按这个顺序走：**跑没跑 → 代理指着谁 → 哪一侧不通 → 为什么不通**。
+能自己定位的就不用重启，下面每条都给了「先查什么」和「怎么办」。
+
+> 本手册对应 `watchdog.ps1` v3.9。配置、路径、版本号变了，以 `README.md` 为准。
+
+---
+
+## 0. 三条命令，先定位到层
+
+在 `D:\all\1-vpn` 下开一个 PowerShell（不要在看门狗那个窗口里敲）：
+
+```powershell
+# 1) 在不在跑（互斥体最可靠，别只看进程名/端口）
+$m = New-Object System.Threading.Mutex($false, 'Local\ProxyWatchdog_1_vpn')
+try { $got = $m.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $got = $true }
+if ($got) { $m.ReleaseMutex(); '未运行' } else { '正在运行' }
+$m.Dispose()
+
+# 2) 系统代理指向哪（期望 1 | 127.0.0.1:17890 |）
+Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' |
+    Select-Object ProxyEnable, ProxyServer, AutoConfigURL
+
+# 3) 两侧各自能不能出去（走各自端口，绕过中转）
+curl.exe -s -o NUL -x http://127.0.0.1:7897  --max-time 8 -w "Clash  %{http_code} %{time_total}s`n" http://www.gstatic.com/generate_204
+curl.exe -s -o NUL -x http://127.0.0.1:12450 --max-time 8 -w "Sakura %{http_code} %{time_total}s`n" http://www.gstatic.com/generate_204
+```
+
+三个结果的含义：
+
+| 结果 | 说明 |
+|---|---|
+| 1 说"未运行" | 看门狗没起来，或已经被强杀（看 `logs\guard_YYYYMMDD.log` 有没有还原记录的痕迹） |
+| 2 的 `ProxyEnable=1` 但 1 说未运行 | **残留代理**，浏览器必报"检查代理服务器和防火墙" → 双击 `恢复网络.cmd` |
+| 3 某一侧 `000`/`502` | 那一侧坏了，往下看第 3、7 节；两侧都 000 先看系统时间/DNS/网卡 |
+
+---
+
+## 1. 状态行怎么读
+
+日志和窗口底部每秒刷新一行：
+
+```
+探测 Clash=486ms/Sakura=51ms | 吞吐 Clash=144/Sakura=16KB/s | 用 Clash Verge ★首选:7897 |
+中转:17890/17891 | 节点 [奶云 MilkCloud] 🇯🇵 日本 Reality 04 | 连接 26 | 首选 奶云/Clash |
+出口 135.136.140.5 JP | 连通 C=3/3 S=3/3 | 今日 C 44.8MB / S 501.8KB
+```
+
+| 字段 | 含义 | 什么算异常 |
+|---|---|---|
+| `探测` | 每 10 秒一个 204 请求的延迟 | `--` = 这一侧连不上（几千字节/天，很便宜） |
+| `吞吐` | 每 300 秒下一次 195KB | `--` = 没测出来；`< 20KB/s` = 判不可用（会在 20 秒后按节流重测） |
+| `用 …` | 中转当前指向哪一侧 | 与"连通"里通的那侧不一致就要看日志的"中转切换"原因 |
+| `节点 [组] 节点名` | 该侧当前选中的叶子节点 | 组名解析不到会显示 `(空)` / `?` |
+| `出口 IP CC` | 该侧出口国别 | `CN` 会触发国别守护，拒绝切过去 |
+| `连通 C=x/3 S=y/3` | 3 个真实站点能打开几个（gstatic / baidu / bing） | **< 2/3 = 这一侧"网页打不开"**，优先于任何吞吐数字 |
+| `今日 C/S` | 本机经中转搬运的字节数 | 不是机场账号总额，别拿它对额度 |
+
+判断优先级（代码里的顺序）：**吞吐 ≥ `min_kbs` 为主判据 → 真实连通性可以一票否决 → 探测只在"吞吐没测出来"时顶替**。
+所以「探测 30ms 但吞吐 15KB/s」= 这一侧**不可用**：延迟只证明握手快，15KB/s 说明节点出口被挤爆。
+
+---
+
+## 2. 症状速查表
+
+| 现象 | 先查 | 处理 |
+|---|---|---|
+| 浏览器「检查代理服务器和防火墙」/`ERR_PROXY_CONNECTION_FAILED` | 0 节第 2 条 | 双击 `恢复网络.cmd`；等 3 秒仍不行再启动看门狗 |
+| 状态行 `S=--`，Sakura 从来不通 | 0 节第 3 条 + `logs\` 里 `Sakura 节点地址已按订阅刷新` | 见第 3 节（最常见：机场换域名，快照过期） |
+| `S=--` 且日志 `Sakura 需要 SakuraCat 生成过一次内核配置骨架` | `state\sakura_core_cfg.json` 是否存在 | 打开一次 SakuraCat 让它生成配置；或先按第 3 节填 `sub_url` |
+| 状态行 `S=0/3` 或 `S=1/3`，但 `探测 Sakura` 有数字 | 这一侧吞吐/体检 | 节点质量差或模式被前端改回 global，见 3.4 / 3.5 |
+| 两侧吞吐都好看，浏览器大量站点打不开 | `连通 C=x/3` | 半死线路，看门狗会自己切；持续不改看第 4 节 |
+| `今日 C … / S …` 一直 0 | 只有经中转的字节才记账 | 正常，直连不算 |
+| 启动就退出，日志「中转口 17890 已被占用」 | 日志里"检查是否上次残留"那段 | 残留会自动清；仍失败见第 6 节 |
+| 双击 `停止看门狗.cmd` 一闪而过 | 旧版行为 | v3.2 起会打印 6 步并停住；看退出码 0=干净 |
+| 关窗/强杀后还有 `verge-mihomo` / `core.exe` | 旧版孤儿进程 | v3.2 起在 Job Object 里会跟着死；残留用 `停止看门狗.cmd` |
+| 日志「检测到另一个看门狗实例正在运行」 | 单实例互斥体 | 正常；要重启先停 |
+| 系统代理老被改回去 | 别的客户端（Clash Verge GUI、VPN）在抢 | 关掉那个软件的"系统代理"开关 |
+| 运行中打开 Clash Verge 界面后端口乱了 | 前端又起了一个内核 | 停看门狗 → 关界面 → 再启动 |
+| 日志乱码 | 读文件没指定编码 | `Get-Content xxx.log -Encoding UTF8` |
+| `查流量.cmd` 报 404 / token 过期 | 机场 UA 校验、订阅 token 轮换、面板登录过期 | 删 `state\quota_sources.json` 后 `traffic.ps1 -Refresh`；Sakura 面板要重新登录 |
+
+---
+
+## 3. Sakura 侧整侧不通（最常见，v3.9 已修）
+
+### 3.1 现象
+
+- 状态行 `Sakura=--`、`连通 S=0/3`；
+- 经 12450 的请求 `502`/`000`，但内核进程活着、端口也在听；
+- 日志里可能出现 `SakuraCat 节点全部不可用`、`中转上游失败`。
+
+### 3.2 为什么
+
+SakuraCat 生成的明文配置是**快照**，节点域名是快照那一刻的。机场会不定期换域名（一次实测：快照里 101 个节点全指 `*.ioioioioioio.com`，机场已经换到 `*.catcat321.com` / `*.tube-cat.com`）。
+
+老域名不一定直接 `NXDOMAIN`，更常见的是**通配符泛解析**，返回一批随机 IP——连 `192.5.6.30`（a.root-servers.net）、`192.33.14.30`（c.root-servers.net）都出现过。于是每个节点都连到一个野地址：TCP 能握手、TLS 立刻失败 → 整侧 502/EOF。
+
+这**不是**国内 DNS 投毒：用阿里 DoH 查同一个域名，返回的还是那批野 IP。
+
+### 3.3 自查
+
+```powershell
+# 快照里现在用的节点域名
+$j = Get-Content 'state\sakura_core_cfg.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+$hosts = ($j.outbounds | Where-Object { $_.type -eq 'trojan' } | Select-Object -First 3).server
+$hosts
+
+# 这些域名解析成什么（野 IP 就是中招了）
+$hosts | ForEach-Object { "$_ -> " + ((Resolve-DnsName $_ -Type A -DnsOnly -ErrorAction SilentlyContinue).IPAddress -join ', ') }
+
+# 日志里最后一次刷新是什么时候、成没成
+Select-String -Path 'logs\watchdog_*.log' -Pattern 'Sakura 节点地址已按订阅刷新|Sakura 订阅刷新失败' |
+    Select-Object -Last 3 | ForEach-Object { $_.Line }
+```
+
+判据：解析结果里出现**内网/根服务器/明显不相干的云厂商 IP**，或者跟订阅里的域名完全不是一批 → 快照过期。
+
+### 3.4 处理
+
+1. 在 SakuraCat 里「复制订阅链接」；
+2. 写进 `config.local.json`（这个文件不入库）：
+
+```json
+{ "sakura": { "sub_url": "https://…/sabusuku?token=…" } }
+```
+
+3. 重启看门狗。日志应出现：
+
+```
+[EVT] Sakura 节点地址已按订阅刷新 (101 个变更; 快照里没有的 0 个新节点未加)
+```
+
+4. 验证：状态行 `Sakura=NNms`、`连通 S=3/3`。
+
+> 只刷**地址/端口/密码/SNI**，规则和分组仍用快照。所以第一次仍然需要 SakuraCat 生成过一份配置骨架。
+> 机场再换域名时，重启就自愈；某侧节点全灭（连续 2 次）也会自动刷新并重启那一侧。
+
+### 3.5 前端把模式改成了 global
+
+SakuraCat 会把运行模式存成 `global`（全量走节点）：国内流量也去耗机场额度，百度要 2 秒多。看门狗每次拉起内核后会把它改回 `rule`（国内直连，只有外网走节点）。
+
+自查：`curl.exe -s http://127.0.0.1:12440/configs`，`"mode"` 应为 `Rule`。
+若日志有 `Sakura 运行模式设置失败`：控制口 12440 没开或被占用，看第 7 节。
+
+### 3.6 通，但慢（15KB/s 这种）
+
+探测 30~70ms、体检 3/3、吞吐只有十几 KB/s —— **节点延迟低但出口带宽被挤爆**，常见于超售。看门狗按 `min_kbs=20` 判它不可用，不会拿它当主力；Clash 挂了它仍然能顶（网页能开，只是慢）。
+
+想让它更"能用"：调低 `config.json` 的 `speed.min_kbs`（例如 10）。但这等于接受 10KB/s 当主力，谨慎。
+
+---
+
+## 4. 选边看着不对 / 迟迟不切
+
+看日志里有没有这三类行，它们会写明原因：
+
+```
+中转切换: clash -> sakura (当前侧真实连通性差(0/3 站点可用); …)
+中转切换: sakura -> clash (另一侧明显更快(需超过1.9倍); …)
+Sakura 当前节点「…」已是测速最优，继续观察
+```
+
+规则回顾（README 第 6 节有完整版）：
+
+- 换侧要**连续 2 轮**确认、跨过 `relay_margin × stickiness ≈ 1.9` 倍门槛；
+- 换节点要**连续 3 轮**不达标，且用近 10 次吞吐中位数的 30% 做自适应基线（地板 20KB/s）；
+- 真实连通性 < 2/3 可以**一票否决**，这是"浏览器都打不开了"的兜底。
+
+觉得太迟钝：调小 `switch.relay_confirm_cycles` / `switch.node_fail_cycles`；
+觉得太敏感：调大 `prefer.stickiness`。
+
+---
+
+## 5. 系统代理 / 网络
+
+| 问题 | 处理 |
+|---|---|
+| 浏览器 ERR_PROXY_CONNECTION_FAILED | 双击 `恢复网络.cmd`（只碰系统代理，不启动看门狗） |
+| 重启电脑后"没网" | 同上；或直接启动看门狗（启动第一步就自愈） |
+| 手动改了系统代理想还原 | `恢复网络.cmd` |
+| 想看当前注册表 | 0 节第 2 条 |
+
+看门狗退出时会还原成**启动前备份**的那一份（`state\sysproxy.backup`），不是硬编码"关闭代理"。
+
+---
+
+## 6. 端口被占用
+
+启动日志会打印：
+
+```
+中转口 17890 已被占用，检查是否上次残留…
+```
+
+- 是残留（上次异常退出）→ 脚本自动清掉，继续启动；
+- 真被别的程序占 → 在 `config.local.json` 换端口：
+
+```json
+{ "relay_port": 17891, "socks_port": 17892 }
+```
+
+端口类配置需要**重启**才生效（其余阈值热加载）。
+
+---
+
+## 7. 内核起不来
+
+| 侧 | 先看 | 处理 |
+|---|---|---|
+| Clash | `logs\core_clash.err.log`；日志「Clash 内核启动失败，重新生成配置后重试」 | 确认 Clash Verge 里有**可用订阅**且已选中；再不行删 `state\clash_core.yaml` 重启 |
+| Sakura | `logs\core_sakura.err.log` | 有 `FATAL…bind` = 端口被占；`Sakura 需要 SakuraCat 生成过一次内核配置骨架` = 缺 `state\sakura_core_cfg.json`，见 3.4 |
+
+控制口自检：
+
+```powershell
+curl.exe -s http://127.0.0.1:9097/version   # Clash
+curl.exe -s http://127.0.0.1:12440/version  # Sakura（sing-box）
+```
+
+`401` = Clash 密钥对不上（上次被强杀留下的实例）→ 看门狗会自己重启该侧；反复出现就 `停止看门狗.cmd` 再启动。
+
+---
+
+## 8. 节点组 / 节点名
+
+- 组解析不到时日志有 `主节点组重新解析: (空) -> 组名`，组名变了会自动跟；
+- 想固定：`config.local.json` 里给该侧加 `"group": "组名"`（Android 端目前必须手填）；
+- 节点切换走控制 API，被切走的节点进 5 分钟黑名单。
+
+---
+
+## 9. 日志与取证
+
+```
+logs\watchdog_YYYYMMDD.log   主日志（状态行 + 事件）
+logs\guard_YYYYMMDD.log      异常退出守护
+logs\stop_YYYYMMDD.log       停止过程
+logs\core_clash.err.log      Clash 内核 stderr
+logs\core_sakura.err.log     Sakura 内核 stderr
+```
+
+```powershell
+# 最近 50 行
+Get-Content (Get-ChildItem logs\watchdog_*.log | Sort-Object LastWriteTime | Select-Object -Last 1).FullName -Encoding UTF8 -Tail 50
+
+# 只看事件（切换/刷新/报错）
+Select-String -Path 'logs\watchdog_*.log' -Pattern '\[(EVT|WARN|ERROR)' | Select-Object -Last 20 | ForEach-Object { $_.Line }
+```
+
+日志 10 分钟自动轮换，单文件不至于太大。
+
+---
+
+## 10. 流量开销
+
+固定开销（不浏览时）：
+
+| 项目 | 频率 | 每次 | 约每日 |
+|---|---|---|---|
+| 延迟探测 | 10 秒 | 约 0.3KB × 2 侧 | ~5MB |
+| 真实连通性 | 30 秒 | 3 站点 × 首包（约 1–2KB） | ~6MB |
+| 吞吐测速 | 300 秒 | 195KB/侧（探测不通的那侧会跳过） | 56–112MB |
+
+嫌多：`speed.throughput_every_seconds` 调到 600 就减半；或把探测/吞吐的 URL 换成更小的 204 端点。
+查账号额度用 `查流量.cmd`（面板 + 本机记账两套数字，别混）。
+
+---
+
+## 11. 提交 / 推送失败
+
+```
+fatal: unable to access … Failed to connect … 127.0.0.1:7890
+```
+
+看门狗跑着就走中转：
+
+```powershell
+git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=http://127.0.0.1:17890 push
+```
+
+PowerShell 里 git 往 stderr 写进度会显示成红色 + `exit code 1`，**不一定失败**，看 `git status -sb` 是否还写着 `ahead`。
+
+---
+
+## 12. 换机器 / 重装
+
+1. 删掉 `config.local.json`，运行 `watchdog.ps1 -Setup` 重新探测客户端；
+2. SakuraCat 若换了订阅，**重新填一次 `sakura.sub_url`**；
+3. `git status -sb` 确认没有把 `config.local.json`、`state\`、`logs\` 提交上去。
+
+---
+
+## 13. 不要做的事
+
+- 不要手动改 `state\` 里的文件（内核配置每次启动会重写）；
+- 不要把 `config.local.json` 提交（含本机路径和订阅 token）；
+- 不要同时开 Clash Verge / SakuraCat 的界面（会各起一个内核抢端口）；
+- 不要把看门狗注册成服务或开机自启（设计上就是前台进程，关窗即退）。

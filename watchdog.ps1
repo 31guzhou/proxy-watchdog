@@ -90,7 +90,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.8 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.10 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------

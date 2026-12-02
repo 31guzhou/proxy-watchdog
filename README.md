@@ -17,7 +17,7 @@
 | 运行模式 / Mode | 前台后台进程 / user process（**不是服务 / not a service**） |
 
 > **克隆即用 / Clone and run**：三端都是「克隆 → 运行一次 -Setup（或直接启动）→ 双击启动」，客户端装在哪、端口多少、订阅组叫什么由脚本自己探测；本机差异写在 config.local.json（git 忽略）。详见 **[QUICKSTART.md](QUICKSTART.md)**。
-> **文档地图 / Doc map**：上手 [QUICKSTART.md](QUICKSTART.md) · 出问题 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · 为什么这么设计 / 踩过的坑 [PITFALLS.md](PITFALLS.md)
+> **文档地图 / Doc map**：上手 [QUICKSTART.md](QUICKSTART.md) · 出问题 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) · 为什么这么设计 / 踩过的坑 [PITFALLS.md](PITFALLS.md) · 侧栏面板插件 [dsh-vpn-watchdog](https://github.com/31guzhou/dsh-vpn-watchdog)
 
 > **macOS 版快速上手 / macOS quick start**
 >
@@ -183,6 +183,22 @@ This project only does the **scheduling**; you need accounts on the two provider
 > Both are the **project author's invite links**: signing up through them gives the author a small referral credit at
 > **the same price as going to the sites directly** — entirely optional. The watchdog is not tied to either provider:
 > set `enabled: false` for one side in `config.json` and the other runs on its own.
+
+### 关联插件：DSH 侧栏面板 / Related plugin: DSH sidebar panel
+
+如果用的是 **DeepSeek Harness（DSH）**，另有一个配套插件把本仓库的操作搬进侧栏面板：启停看门狗、查流量、
+恢复网络、带代理运行、提交推送六个按钮，外加状态灯、输出尾巴和用量曲线（数据就是 `logs/` 里的状态行）。
+**只做 Windows 与 macOS**；不注册 agent 工具（0 token）、纯本地、**不改本仓库任何文件**——不装也不影响命令行的用法。
+
+→ **[`dsh-vpn-watchdog`](https://github.com/31guzhou/dsh-vpn-watchdog)**
+
+If you use **DeepSeek Harness (DSH)**, a companion plugin moves this repository's operations into a sidebar panel:
+six buttons (start, stop, traffic, restore network, run with proxy, commit and push) plus a status light, an output
+tail and usage charts (parsed from the status lines in `logs/`). **Windows and macOS only**; no agent tool is
+registered (zero tokens), everything is local, and **nothing in this repository is modified** — the CLI keeps
+working with or without it.
+
+→ **[`dsh-vpn-watchdog`](https://github.com/31guzhou/dsh-vpn-watchdog)**
 
 ---
 

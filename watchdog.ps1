@@ -615,9 +615,9 @@ public static class WdNet
             {
                 using (Stream s = resp.GetResponseStream())
                 {
+                    // 读到首包就够判连通; 多读一轮就多烧几 KB, 30 秒一次会积成每天几十 MB.
                     byte[] b = new byte[2048];
-                    int guard = 0;
-                    while (guard < 4 && s.Read(b, 0, b.Length) > 0) guard++;
+                    s.Read(b, 0, b.Length);
                 }
             }
             catch { }

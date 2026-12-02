@@ -63,12 +63,13 @@ curl -fsSL https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/inst
 
 ### 没有外网时：离线安装
 
-USB 把 `watchdog.sh`、`start.sh`、`config.json` 三个文件拷到手机共享存储（例如 `/sdcard/phone-apk/`），然后：
+USB 把 `watchdog.sh`、`start.sh`、`stop.sh`、`config.json` 四个文件拷到手机共享存储（例如 `/sdcard/phone-apk/`），然后：
 
 ```bash
 mkdir -p ~/proxy-watchdog
 cp /sdcard/phone-apk/watchdog.sh  ~/proxy-watchdog/watchdog.sh
 cp /sdcard/phone-apk/start.sh     ~/proxy-watchdog/start.sh
+cp /sdcard/phone-apk/stop.sh      ~/proxy-watchdog/stop.sh
 cp /sdcard/phone-apk/config.json  ~/proxy-watchdog/config.json
 chmod +x ~/proxy-watchdog/*.sh
 ```
@@ -88,8 +89,10 @@ chmod +x ~/proxy-watchdog/*.sh
 | 启动（无锁、不联网、纯前台） | `bash ~/proxy-watchdog/watchdog.sh` |
 | 跑一轮看判定，但不实际切换 | `bash ~/proxy-watchdog/watchdog.sh --once --dry-run` |
 | 只验判定逻辑（7 条断言，不联网） | `bash ~/proxy-watchdog/watchdog.sh --self-test` |
-| 停止 | `Ctrl+C` |
-| 提示“已在运行”但进程其实已经死了 | `rmdir ~/proxy-watchdog/.lock` |
+| 停止（前台窗口还在） | `Ctrl+C` |
+| 停止（后台/小组件起的，没有窗口可 Ctrl+C） | `bash ~/proxy-watchdog/stop.sh`（TERM → 3 秒 → KILL，并清掉锁） |
+| 提示“已在运行”但进程其实已经死了 | `bash ~/proxy-watchdog/stop.sh`（新版本启动时也会自动清残留锁） |
+| 确认没有实例在跑，仍卡在“已在运行” | `bash ~/proxy-watchdog/start.sh --force`（忽略存活检查，可能同时跑两个，慎用） |
 | 解除“手动让位 30 分钟” | `rm ~/proxy-watchdog/.state` |
 | 换一份配置跑 | `bash ~/proxy-watchdog/watchdog.sh --config 路径` |
 | 验吞吐探针（端口对不对、探针通不通） | 见下 |
@@ -172,15 +175,15 @@ apt update && apt -y full-upgrade && apt -y install curl jq
 
 ### 4. 提示“已在运行”，但确认没有第二个窗口
 
-**原因**：上一次是被系统杀掉的（SIGKILL/重启手机），`start.sh` 的 `trap` 只在正常退出和 Ctrl+C 时执行，锁目录 `~/proxy-watchdog/.lock` 留了下来。
+**原因**：上一次是被系统杀掉的（SIGKILL/重启手机），`start.sh` 的 `trap` 只在正常退出和 Ctrl+C 时执行，锁目录 `~/proxy-watchdog/.lock` 和 `.pid` 留了下来。现在的 `start.sh` 启动前会先 `kill -0` 验活，进程不在就自动清锁继续，这一条基本见不到了。
 
-**处理**：
+**处理**：还报“已在运行”，说明 `.pid` 里那个 pid 被系统复用给了别的进程，或者确实还有一个实例在跑。先收干净：
 
 ```bash
-rmdir ~/proxy-watchdog/.lock
+bash ~/proxy-watchdog/stop.sh
 ```
 
-再启动。不想再碰锁就直接用 `bash ~/proxy-watchdog/watchdog.sh`（无锁）。
+确有把握没有实例在跑，再用 `bash ~/proxy-watchdog/start.sh --force` 越过存活检查（会同时跑两个控制器，两边轮流切节点，别常态这么用）。不想碰锁也可以直接 `bash ~/proxy-watchdog/watchdog.sh`（无锁、不管单实例）。
 
 ### 5. `--dry-run` 打印了“接管为 xxx”，客户端里的选择器没变
 

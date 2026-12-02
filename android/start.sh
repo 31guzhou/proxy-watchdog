@@ -6,7 +6,7 @@
 #
 #   bash start.sh              正常启动
 #   bash start.sh --dry-run    参数原样转给 watchdog.sh
-#   bash start.sh --force      忽略残留锁，强行启动
+#   bash start.sh --force      忽略存活检查强起（没把握时会同时跑两个实例）
 #   UPDATE_HOURS=0 bash start.sh   强制先更新一次
 #
 # 锁的说明：老版本只用一个空的 .lock 目录当锁，释放全靠 trap。被系统 SIGKILL
@@ -29,17 +29,17 @@ for a in "$@"; do
   esac
 done
 
-# pid 是否还活着；顺便防 PID 复用（系统把同一个 pid 给了别的进程）
+# pid 是否还活着。只看 kill -0：实例可能是 `cd 目录 && bash start.sh` 起的，
+# 那种 cmdline 里没有目录名，拿它当判据会把活实例当残留。代价是 PID 复用时误判，
+# 所以留了 --force 越过。
 alive() {
   [ -n "${1:-}" ] || return 1
-  kill -0 "$1" 2>/dev/null || return 1
-  if [ -r "/proc/$1/cmdline" ]; then
-    tr '\0' ' ' < "/proc/$1/cmdline" | grep -q "proxy-watchdog" || return 1
-  fi
-  return 0
+  kill -0 "$1" 2>/dev/null
 }
 
 if [ "$FORCE" -eq 1 ]; then
+  alive "$(cat "$PIDF" 2>/dev/null)" && \
+    echo "[watchdog] --force：pid $(cat "$PIDF") 还活着，确认没有实例在跑再用，否则会同时跑两个"
   echo "[watchdog] --force：清掉锁 $LOCK"
   rm -rf "$LOCK" "$PIDF"
 elif [ -f "$PIDF" ] && alive "$(cat "$PIDF" 2>/dev/null)"; then
@@ -51,7 +51,7 @@ elif [ -e "$LOCK" ]; then
 fi
 
 # 单实例：目录锁 + pid 文件，跨 Termux 版本都能用；Ctrl+C / 被 kill 时由 trap 收尾
-rm -rf "$LOCK" "$PIDF"
+# 这里不能再 rm -rf：mkdir 的原子性就是互斥本身，先删会把并发实例刚建的锁抹掉
 if ! mkdir "$LOCK" 2>/dev/null; then
   echo "[watchdog] 建锁失败：$LOCK（可用 bash start.sh --force 强制启动）"
   exit 1

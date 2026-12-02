@@ -35,6 +35,7 @@ android/.state.tmp
 android/.secret
 android/logs/
 android/.lock
+android/.pid
 android/.last_update
 android/run.log
 android/*.new

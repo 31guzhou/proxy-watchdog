@@ -21,33 +21,125 @@
 
 > **macOS 版快速上手 / macOS quick start**
 >
+> **中文**
+>
 > 1. Clash Verge → 设置：关 **系统代理**、关 **TUN**、关 **代理守卫**（否则和看门狗互相改写，每 10 秒一打架）；
 > 2. SakuraCat → 设置：本地代理端口从 `7897` 改成 **`12450`**（不要用 `7898`——Clash 的 `socks-port` 已占用）；
 > 3. `cd mac && chmod +x *.command`，然后双击 `启动看门狗.command`（或终端 `python3 watchdog.py`）。
 >
-> 未移植 / Not ported：`core` 模式、账号额度查询（mac 版只记本机流量）。SakuraCat 切节点依赖它的控制口
+> 未移植：`core` 模式、账号额度查询（mac 版只记本机流量）。SakuraCat 切节点依赖它的控制口
 > （默认 `39797`，换机器请先用 `lsof -nP -iTCP -sTCP:LISTEN | grep -i vortex` 复核）。
 > 完整说明、8 条验收命令、已知差异与一键回滚：**[`mac/README.md`](mac/README.md)**。
+>
+> **English**
+>
+> 1. Clash Verge → Settings: turn off **system proxy**, **TUN** and **proxy guard** (they would rewrite the proxy behind
+>    the watchdog's back every 10 s);
+> 2. SakuraCat → Settings: change its local proxy port from `7897` to **`12450`** (not `7898` — Clash's `socks-port`
+>    already holds it);
+> 3. `cd mac && chmod +x *.command`, then double-click `启动看门狗.command` (or run `python3 watchdog.py` in a terminal).
+>
+> Not ported: `core` mode and provider quota lookup (the macOS build only records local traffic). SakuraCat node switching
+> needs its control endpoint (default `39797`; re-check with `lsof -nP -iTCP -sTCP:LISTEN | grep -i vortex` on a new
+> machine). Full manual, 8 acceptance commands, known differences and one-command rollback:
+> **[`mac/README.md`](mac/README.md)**.
 
 > **Android 版快速上手 / Android quick start**
 >
-> 1. 手机装 **Clash Meta for Android** 或 **FlClash**，导入奶云订阅，打开“外部控制”（`127.0.0.1:9090` + secret）；
-> 2. 装 Termux（`termux-change-repo` → Mirrors in China），然后把下面这行贴进去：
+> **中文**
 >
->    ```bash
->    curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash
->    ```
+> 手机上的「看门狗」不是一个 APK：**现成的 mihomo 客户端持有 VPN**，Termux 里一个 shell 控制器通过客户端的 Clash API 测速、翻选择器。不 root、不开 TUN、不装自启。
 >
->    raw.githubusercontent 在 Termux 里常被掐（`curl: (35)` / `(28)`），换 jsDelivr 镜像：
->    `https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/install.sh`；
->    完全没有外网就按 [`android/README.md`](android/README.md) 的“离线安装”拷文件。
+> **一次性准备（约 10 分钟）**
 >
->    安装器会修依赖、拉脚本、自检、检查控制口，然后直接开始运行（Ctrl+C 退出，**无自启**）。
+> 1. 装一个 mihomo 内核客户端：**Clash Meta for Android** 或 **FlClash**；
+> 2. 客户端里添加奶云订阅、更新一次，分组选 `自动选择`（控制器接下来会接管这个选择器）；
+> 3. 打开**外部控制 / External Controller**：地址 `127.0.0.1:9090`，设一个 secret，顺手记下**混合端口**（默认 `7890`）；
+> 4. 装 Termux（F-Droid 或 GitHub 版），`termux-change-repo` → **Mirrors in China**，再跑一次 `termux-setup-storage`。
 >
-> 3. 日常启动：`bash ~/proxy-watchdog/start.sh`（别名 `wd`）。完整命令表、故障处理、参数说明：
->    **[`android/README.md`](android/README.md)**。
+> **安装（三种任选）**
 >
-> 与 Windows 版的差别：手机只有一条腿（**只有奶云，没有 Sakura 兜底**），且它不持有 VPN——VPN 由客户端持有，控制器只翻选择器。参数已按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s）。
+> - 联网：`curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash`
+> - 拉不动 GitHub（`curl: (35)` / `(28)`）：换 jsDelivr 镜像 `https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/install.sh`
+> - 完全没外网：USB 把 `watchdog.sh` / `start.sh` / `stop.sh` / `config.json` 拷到 `/sdcard`，按 [`android/README.md`](android/README.md) 的「离线安装」放好再跑
+>
+> 安装器会修 `curl` / `jq`、拉脚本、跑 7 条自检、核对客户端控制口，然后直接开始运行；以后更新就是重跑同一行。
+>
+> **日常命令**
+>
+> - 启动 `bash ~/proxy-watchdog/start.sh`（设个别名，以后只敲 `wd`）；停止 `Ctrl+C`，没有窗口就 `bash ~/proxy-watchdog/stop.sh`；
+> - 只看判定不实际切换：`watchdog.sh --once --dry-run`；只验逻辑（7 条断言、不联网）：`watchdog.sh --self-test`；
+> - 顺序固定：**先连客户端 VPN，再启动控制器**（反了第一轮会报「候选组测不出任何节点」）。
+>
+> **它什么时候才切**：当前节点比候选慢 1.5 倍以上，才花流量测那一个候选的吞吐；吞吐差 2 倍、连续 3 轮确认、离上次切换满 600 秒才真切；当前节点连续 2 轮超时则直接换最快的。手动在客户端点了节点，控制器让位 30 分钟，避免和人打架。
+>
+> 流量很省：一轮常规只有一次延迟 sweep（几 KB），按每小时触发 6 次算约 **2.4 MB/小时**；只有「候选明显更快」时才测 2 个节点 × 200 KB。
+>
+> **常见的坑**
+>
+> - MIUI / 各家省电策略十几分钟就把 Termux 杀掉 → 省电策略设「无限制」、最近任务里加锁，需要常驻再跑 `termux-wake-lock`；
+> - 提示「已在运行」但确定没有第二个实例 → `stop.sh` 收干净；确有把握再用 `start.sh --force` 越过存活检查；
+> - 控制器退出后网络停在最后一个节点、不再自动换 → 属预期（选择器被写成了具体节点），重启控制器才恢复；
+> - `curl` 报 `CANNOT LINK EXECUTABLE` / `SSL_set_quic_tls_early_data_enabled` → 用 `apt update && apt -y install curl jq` 修，**不要** `pkg install curl`。
+>
+> **与 Windows 版的差别**：手机只有一条腿（**只有奶云，没有 Sakura 兜底**）；控制器不持有 VPN，VPN 由客户端持有；参数按手机网络噪声放宽（`margin` 2.0、确认 3 轮、冷却 600 s、`min_kbs` 50）。
+>
+> **验证到哪一步**：真机（Redmi K80 Ultra，奶云 meta `alpha-0455d0d`）已跑通离线安装、7/7 自检、延迟 sweep、真实切换一次、停止清锁；**24 小时长跑未验证**。完整命令表、12 条真机故障与全部参数：**[`android/README.md`](android/README.md)**。
+>
+> **English**
+>
+> The "watchdog" on a phone is not an APK: an existing **mihomo client owns the VPN**, and a small shell controller in Termux
+> latency-tests and flips the client's selector through its Clash API. No root, no TUN, no auto-start.
+>
+> **One-time setup (~10 minutes)**
+>
+> 1. Install an mihomo-based client: **Clash Meta for Android** or **FlClash**.
+> 2. Add the MilkCloud subscription, refresh it once, and select `自动选择` (the controller takes over that selector).
+> 3. Enable **External Controller**: `127.0.0.1:9090` plus a secret; note the **mixed port** (default `7890`).
+> 4. Install Termux (F-Droid or GitHub build), run `termux-change-repo` → **Mirrors in China**, then `termux-setup-storage`.
+>
+> **Install (pick one)**
+>
+> - Online: `curl -fsSL https://raw.githubusercontent.com/31guzhou/proxy-watchdog/main/android/install.sh | bash`
+> - GitHub unreachable (`curl: (35)` / `(28)`): `curl -fsSL https://cdn.jsdelivr.net/gh/31guzhou/proxy-watchdog@main/android/install.sh | bash`
+> - No external network at all: copy `watchdog.sh` / `start.sh` / `stop.sh` / `config.json` to `/sdcard` over USB and follow
+>   the offline-install section of [`android/README.md`](android/README.md).
+>
+> The installer fixes `curl` / `jq`, fetches the scripts, runs 7 self-checks, verifies the client's control endpoint, then starts
+> running. Updating later is the same one-liner.
+>
+> **Daily use**
+>
+> - Start with `bash ~/proxy-watchdog/start.sh` (alias it to `wd`); stop with `Ctrl+C`, or `bash ~/proxy-watchdog/stop.sh` when there is no window.
+> - Decision only, no switching: `watchdog.sh --once --dry-run`; logic only (7 assertions, offline): `watchdog.sh --self-test`.
+> - Order matters: **connect the client VPN first, then start the controller** — the other way round makes the first cycle
+>   report "the candidate group returned no nodes".
+>
+> **When it actually switches**: only when the current node is 1.5× slower than a candidate does it spend traffic measuring that
+> one candidate; it switches when throughput is 2× better, confirmed over 3 consecutive cycles, at least 600 s after the last
+> switch. Two consecutive timeouts on the current node switch immediately. Picking a node by hand in the client makes the
+> controller stand down for 30 minutes.
+>
+> Traffic is small: a normal cycle is one latency sweep (a few KB) — about **2.4 MB/hour** at 6 triggers per hour; only a
+> clearly faster candidate costs 2 × 200 KB.
+>
+> **Usual traps**
+>
+> - MIUI / aggressive power saving kills Termux within minutes → set the app's power policy to unrestricted, lock it in recents,
+>   and run `termux-wake-lock` if it must stay alive;
+> - "already running" with no second instance → clean up with `stop.sh`; only if you are sure, use `start.sh --force`;
+> - after the controller exits the network stays on the last node and stops rotating → expected (the selector was pinned to a
+>   concrete node); restart the controller;
+> - `curl: CANNOT LINK EXECUTABLE` / `SSL_set_quic_tls_early_data_enabled` → fix with `apt update && apt -y install curl jq`,
+>   **never** `pkg install curl`.
+>
+> **Differences from the Windows build**: the phone has a single leg (**MilkCloud only, no Sakura fallback**); the controller does
+> not own the VPN — the client does; thresholds are relaxed for mobile networks (`margin` 2.0, 3 confirm cycles, 600 s cooldown,
+> `min_kbs` 50).
+>
+> **How far it is verified**: on real hardware (Redmi K80 Ultra, MilkCloud meta `alpha-0455d0d`) — offline install, 7/7
+> self-checks, latency sweeps, one real switch, clean stop; **a 24-hour run is not verified**. Full command table, 12 real-device
+> failures and every parameter: **[`android/README.md`](android/README.md)**.
 
 **目录 / Contents**
 

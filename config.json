@@ -81,5 +81,21 @@
                                    ],
                 "show_in_status":  true
             },
+    "tool_proxy":  {
+                       "enabled":  true,
+                       "env":  true,
+                       "git_hosts":  [
+                                         "github.com",
+                                         "api.github.com",
+                                         "codeload.github.com",
+                                         "raw.githubusercontent.com",
+                                         "objects.githubusercontent.com",
+                                         "gist.github.com",
+                                         "gist.githubusercontent.com",
+                                         "media.githubusercontent.com",
+                                         "release-assets.githubusercontent.com",
+                                         "github-releases.githubusercontent.com"
+                                     ]
+                   },
     "launch_mode":  "core"
 }

@@ -124,6 +124,7 @@ function Assert-ToolProxy {
             Write-Log '工具链代理: 未找到 git.exe, 跳过 git 配置' 'WARN'
         } else {
             $done = 0
+            $changed = 0
             foreach ($h in $hosts) {
                 if (-not $h) { continue }
                 $key = "http.https://$h/.proxy"
@@ -143,11 +144,13 @@ function Assert-ToolProxy {
                     if ($LASTEXITCODE -ne 0) { throw "git config 退出码 $LASTEXITCODE" }
                     Add-ToolOwned ("git`t{0}`t{1}" -f $key, $cur)
                     $done++
+                    $changed++
                 } catch {
                     Write-Log ("工具链代理: 设置 $h 失败: " + $_.Exception.Message) 'WARN'
                 }
             }
-            if ($done -gt 0) { Write-Log ("git 代理已就位: $done 个域名 -> $relay") 'EVT' }
+            # 只在真改过时打日志, 否则每轮巡检都会刷一行
+            if ($changed -gt 0) { Write-Log ("git 代理已就位: $done 个域名 -> $relay") 'EVT' }
         }
     }
 
@@ -162,11 +165,16 @@ function Assert-ToolProxy {
                 $envDone++
             } catch { Write-Log ("工具链代理: 写环境变量 $name 失败: " + $_.Exception.Message) 'WARN' }
         }
+        # NO_PROXY 必须把国内服务(尤其 DeepSeek)排掉: 走了国外节点就是超时/失败,
+        # 而不是"慢一点". 列表可配 no_proxy, 默认就给这几项.
+        $npList = @('127.0.0.1', 'localhost', '::1', '.local', 'api.deepseek.com', '.deepseek.com', 'chat.z.ai', 'z.ai')
+        try { if ($tp.no_proxy) { $npList = @($tp.no_proxy) } } catch { }
+        $npVal = ($npList | Where-Object { $_ }) -join ','
         $np = [Environment]::GetEnvironmentVariable('NO_PROXY', 'User')
-        if ([string]::IsNullOrWhiteSpace($np)) {
+        if ($np -ne $npVal) {
             try {
-                [Environment]::SetEnvironmentVariable('NO_PROXY', '127.0.0.1,localhost,::1', 'User')
-                Add-ToolOwned "env`tNO_PROXY`t"
+                [Environment]::SetEnvironmentVariable('NO_PROXY', $npVal, 'User')
+                Add-ToolOwned ("env`tNO_PROXY`t{0}" -f [string]$np)
                 $envDone++
             } catch { }
         }
@@ -206,7 +214,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.11 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.12 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -3676,6 +3684,8 @@ try {
             Reload-ConfigIfChanged
             if (((Get-Date) - $script:LastGroupRefresh).TotalSeconds -ge 300) {
                 Refresh-MainGroups
+                # 顺手确认工具链代理还在(被别的工具改掉/删掉能自愈; 没变时不写日志)
+                try { Assert-ToolProxy } catch { }
                 $script:LastGroupRefresh = Get-Date
             }
             if (((Get-Date) - $script:LastLogRotate).TotalSeconds -ge 600) {

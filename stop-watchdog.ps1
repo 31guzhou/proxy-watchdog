@@ -191,6 +191,34 @@ function Set-SystemProxy {
     }
 }
 
+# 撤掉看门狗加的 git / 环境变量代理(所有权记在 state\toolproxy.owned)
+# 看门狗正常退出会自己撤; 这里兜强制结束/崩溃残留, 否则 git 和读环境变量的程序会一直戳死端口
+function Restore-ToolProxy {
+    $owned = Join-Path $StateDir 'toolproxy.owned'
+    if (-not (Test-Path -LiteralPath $owned)) { return 0 }
+    $n = 0
+    $gitExe = Get-Command git.exe -ErrorAction SilentlyContinue
+    foreach ($l in [System.IO.File]::ReadAllLines($owned)) {
+        $p = $l.Split([char]9, 3)
+        if ($p.Length -lt 2) { continue }
+        $old = if ($p.Length -ge 3) { [string]$p[2] } else { '' }
+        try {
+            if ($p[0] -eq 'git') {
+                if (-not $gitExe) { continue }
+                if ($old) { & $gitExe.Source config --global --replace-all $p[1] $old 2>&1 | Out-Null }
+                else { & $gitExe.Source config --global --unset-all $p[1] 2>&1 | Out-Null }
+                $n++
+            } elseif ($p[0] -eq 'env') {
+                if ($old) { [Environment]::SetEnvironmentVariable($p[1], $old, 'User') }
+                else { [Environment]::SetEnvironmentVariable($p[1], $null, 'User') }
+                $n++
+            }
+        } catch { }
+    }
+    Remove-Item -LiteralPath $owned -Force -ErrorAction SilentlyContinue
+    return $n
+}
+
 # 端口是否属于本看门狗的中转(17890/17891)
 function Test-OwnRelayServer {
     param([string]$Server, [int[]]$Ports)
@@ -389,6 +417,13 @@ if (-not $changed) { Say '  代理设置保持原样。' 'DarkGray' }
 
 # 6) 清理状态文件
 Say-Step 6 $total '清理状态残骸...'
+
+# 先撤工具链代理: 否则 git 和读环境变量的程序会一直指着已关闭的中转口
+$tp = 0
+try { $tp = Restore-ToolProxy } catch { }
+if ($tp -gt 0) { Say ('  已撤掉工具链代理(git / 环境变量) {0} 项' -f $tp) 'Green' }
+else { Say '  工具链代理无残留。' 'DarkGray' }
+
 $removed = 0
 foreach ($f in @($StopFile, $PidFile, $MarkerFile, $BackupFile, (Join-Path $StateDir 'guard.pid'))) {
     try {

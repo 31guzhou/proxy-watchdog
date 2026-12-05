@@ -645,9 +645,23 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 
 **处理**（v3.11）：`tool_proxy` 段。启动时按 `git_hosts` 写 `git config --global http.https://<域名>/.proxy http://127.0.0.1:17890`，并写用户环境变量 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`；退出时把自己加的东西原样撤掉，所有权记在 `state\toolproxy.owned`，所以**不会留下"指向死端口"的 git 配置**（这正是加这个功能前的老毛病：配置是手写的、看门狗退出后没人撤）。
 
-**没覆盖**：SSH 遥控（`git@github.com:`，22 端口，中转只做 HTTP CONNECT / SOCKS5）；WinHTTP 栈（需管理员）；已经在运行的进程（环境变量只对新进程生效）。
+**v3.11 自己踩的坑**（v3.12 修）：那一版把 `HTTP_PROXY` 等三个变量写成了**全局**的，默认开着。结果：
 
-**版本**：v3.11。
+1. **Electron / Node 程序被拖下水**。DeepSeek Harness 读这套变量，看门狗一停、中转口 17890 一没，它每个请求都 `Connection error` / `Messages transport failed`，表现为"必须开着看门狗才能用"。
+2. **国内服务被甩到国外**。`api.deepseek.com` 不在 `NO_PROXY` 里，就算看门狗开着也被 MATCH 规则送去日本节点，`transport failed`。
+3. **恢复网络反而把代理塞给你**。备份里 `ProxyEnable=1, ProxyServer` 为空 = 直连，但老逻辑遇到空服务器就去探 7897/12450，端口活着就"接管为系统代理" —— 于是"恢复网络"之后系统代理指着 Clash，而不是你原来的直连。
+4. **停看门狗不清环境变量**。强制结束路径走不到 `finally`，`toolproxy.owned` 留着，git 和读环境变量的程序继续戳死端口，即"半代理"状态。
+
+**v3.12 的处理**：
+
+- `tool_proxy.env` 默认**关**。默认只做按域名生效的 git 配置 —— 它碰不到别的程序，这才是这件事的正确范围。
+- 新增 `no_proxy` 配置项，开 `env` 时写进 `NO_PROXY`，默认含 `api.deepseek.com` / `.deepseek.com` / `chat.z.ai` / `z.ai` / 回环 / `.local`。
+- `restore-network.ps1` 与 `stop-watchdog.ps1` 先按崩溃前备份**精确**还原（空服务器 = 直连），只有**没有备份**时才去探候选端口。
+- 主循环每 300 s 复查一次工具链代理，被别的工具改掉能自愈；没变化不打日志。
+
+**没覆盖**：SSH 遥控（`git@github.com:`，22 端口，中转只做 HTTP CONNECT / SOCKS5）；WinHTTP 栈（需管理员）；已经在运行的进程（环境变量只对新进程生效，关掉 `env` 后老进程仍保留旧值）。
+
+**版本**：v3.11（引入）→ v3.12（修正）。
 
 **English**
 
@@ -661,9 +675,23 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 
 **Fix** (v3.11): the `tool_proxy` block. On start it writes `git config --global http.https://<host>/.proxy http://127.0.0.1:17890` for each entry in `git_hosts` and sets the user env vars `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`; on exit it removes exactly what it added, tracked in `state\toolproxy.owned`, so it **never leaves a git config pointing at a dead port** (the old bug: the config was hand-written and nobody removed it after the watchdog exited).
 
-**Not covered**: SSH remotes (`git@github.com:`, port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the WinHTTP stack (needs admin); already-running processes (env vars only reach new ones).
+**The pit v3.11 dug for itself** (fixed in v3.12): that release wrote `HTTP_PROXY` and friends as **global** user variables, on by default. Consequences:
 
-**Version**: v3.11.
+1. **Electron / Node apps got dragged in.** DeepSeek Harness reads those variables; the moment the watchdog stopped and relay port 17890 disappeared, every request failed with `Connection error` / `Messages transport failed` — i.e. "you have to keep the watchdog running".
+2. **Domestic services were pushed abroad.** `api.deepseek.com` was not in `NO_PROXY`, so even with the watchdog up the MATCH rule sent it to a Japanese node → `transport failed`.
+3. **"Restore network" forced a proxy on you.** The backup said `ProxyEnable=1` with an empty `ProxyServer`, i.e. direct. The old code treated an empty server as "go find one": it probed 7897/12450 and, if the port was alive, took it over — so after "restore" the system proxy pointed at Clash instead of your original direct setting.
+4. **Stopping the watchdog left the env vars behind.** The force-kill path never reaches `finally`, so `toolproxy.owned` survived and git plus every env-reading app kept hammering a dead port — the "half-proxied" state.
+
+**What v3.12 does**:
+
+- `tool_proxy.env` is **off by default**; the default is only the per-host git config, which cannot touch any other program — that is the correct scope for this.
+- New `no_proxy` setting, written into `NO_PROXY` when `env` is on; defaults include `api.deepseek.com` / `.deepseek.com` / `chat.z.ai` / `z.ai` / loopback / `.local`.
+- `restore-network.ps1` and `stop-watchdog.ps1` now restore **exactly** what the pre-crash backup said (an empty server means direct); candidate probing happens only when there is **no backup at all**.
+- The main loop re-checks the toolchain proxy every 300 s so it heals if another tool changed it, and stays silent when nothing changed.
+
+**Not covered**: SSH remotes (`git@github.com:`, port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the WinHTTP stack (needs admin); already-running processes (env vars only reach new ones, and turning `env` off leaves old processes holding the stale value).
+
+**Version**: v3.11 (introduced) → v3.12 (fixed).
 
 ---
 
@@ -684,6 +712,7 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 | v3.8 | 守护进程无窗口 / windowless guard process |
 | v3.9 | Sakura 整侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` / `-Setup`） / first Sakura-side diagnosis (DNS resolver) + portability (`config.local.json` / `-Setup`) |
 | v3.10 | Sakura 真因：节点域名过期（`sub_url` 刷新）、rule 模式、探测为门槛、体检按侧 / real Sakura cause: expired node domains (`sub_url` refresh), rule mode, probe as threshold, per-side health |
+| v3.12 | 修正 v3.11 的连带伤害：`tool_proxy.env` 默认关（全局环境变量会拖垮 Electron/Node 程序）、新增 `no_proxy`、恢复网络按备份精确还原、停止时清工具链代理 / fixes v3.11's collateral damage: `tool_proxy.env` off by default (global env vars break Electron/Node apps), plus `no_proxy`, exact backup-based restore, and tool-proxy cleanup on stop |
 | v3.11 | 工具链代理：git 不读系统代理（写 `http.<url>.proxy`）、CLI 环境变量，退出时全部撤掉 / toolchain proxy: git ignores the system proxy (write `http.<url>.proxy`) plus CLI env vars, all undone on exit |
 | android v0.2 | Termux 单实例锁 + `stop.sh`（PR #2，真机验收） / Termux single-instance lock + `stop.sh` (PR #2, verified on a device) |
 | mac v0.1 | macOS 移植（PR #1，真机验收） / macOS port (PR #1, verified on a device) |

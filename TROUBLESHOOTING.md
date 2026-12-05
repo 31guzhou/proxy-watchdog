@@ -5,7 +5,7 @@
 遇到问题按这个顺序走：**跑没跑 → 代理指着谁 → 哪一侧不通 → 为什么不通**。
 能自己定位的就不用重启，下面每条都给了「先查什么」和「怎么办」。
 
-> 本手册对应 `watchdog.ps1` v3.11。配置、路径、版本号变了，以 `README.md` 为准。
+> 本手册对应 `watchdog.ps1` v3.10。配置、路径、版本号变了，以 `README.md` 为准。
 > 想知道"为什么这样设计、这个坑当初怎么发现的" → 看 [PITFALLS.md](PITFALLS.md)（踩坑与适配记录）。
 
 **English**
@@ -13,7 +13,7 @@
 Work through the layers in this order: **is it running → what the proxy points at → which side is unreachable → why**.
 Anything localized this way needs no restart; every item below states both "what to check first" and "what to do".
 
-> This manual matches `watchdog.ps1` v3.11. When config, paths or version numbers change, `README.md` wins.
+> This manual matches `watchdog.ps1` v3.10. When config, paths or version numbers change, `README.md` wins.
 > For "why it is designed this way, and how the pitfall was first found" → see [PITFALLS.md](PITFALLS.md) (pitfalls and adaptation log).
 
 ---

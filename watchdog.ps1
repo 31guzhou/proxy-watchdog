@@ -28,7 +28,6 @@ $script:PidFile     = Join-Path $script:Root 'state\pids.txt'
 $script:BackupFile  = Join-Path $script:Root 'state\sysproxy.backup'
 $script:MarkerFile  = Join-Path $script:Root 'state\proxy.owned'
 $script:StopFile    = Join-Path $script:Root 'state\STOP'
-$script:ToolOwnedFile = Join-Path $script:Root 'state\toolproxy.owned'
 $script:VergeBak    = Join-Path $script:Root 'state\verge.yaml.wdbackup'
 $script:ClashSecretBak = Join-Path $script:Root 'state\clash.secret.bak'
 $U8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -57,121 +56,6 @@ function Write-Status {
     $line = "[{0}] {1}" -f (Get-Date -Format 'HH:mm:ss'), $Message
     Write-Host $line -ForegroundColor Cyan
     try { [System.IO.File]::AppendAllText($script:LogFile, $line + "`r`n", $U8NoBom) } catch { }
-}
-
-# ---------- 工具链代理: git / 环境变量 ----------
-# 开着看门狗时让 git clone/fetch/push 和 pip/npm/curl 自动走中转; 退出时把自己加的撤掉.
-# 所有权记在 state\toolproxy.owned, 每行 <kind>\t<名称>\t<原值>(原值空=原来没有, 还原时删掉).
-# 定义在这里(而不是 Assert-SysProxy 旁边), 因为 -RepairNetwork 修复分支要先用到它.
-function Add-ToolOwned {
-    param([string]$Line)
-    if ($null -eq $script:ToolOwnedSeen) {
-        $script:ToolOwnedSeen = @{}
-        try {
-            if (Test-Path -LiteralPath $script:ToolOwnedFile) {
-                foreach ($l in [System.IO.File]::ReadAllLines($script:ToolOwnedFile)) { if ($l) { $script:ToolOwnedSeen[$l] = 1 } }
-            }
-        } catch { }
-    }
-    if ($script:ToolOwnedSeen.ContainsKey($Line)) { return }
-    $script:ToolOwnedSeen[$Line] = 1
-    try { [System.IO.File]::AppendAllText($script:ToolOwnedFile, $Line + "`r`n", $U8NoBom) } catch { }
-}
-
-function Get-GitExe {
-    $g = Get-Command git.exe -ErrorAction SilentlyContinue
-    if ($g) { return [string]$g.Source }
-    return ''
-}
-
-function Restore-ToolProxy {
-    if (-not (Test-Path -LiteralPath $script:ToolOwnedFile)) { return 0 }
-    $n = 0
-    $gitExe = Get-GitExe
-    foreach ($line in [System.IO.File]::ReadAllLines($script:ToolOwnedFile)) {
-        $p = $line.Split([char]9, 3)
-        if ($p.Length -lt 2) { continue }
-        $old = if ($p.Length -ge 3) { [string]$p[2] } else { '' }
-        try {
-            if ($p[0] -eq 'git') {
-                if (-not $gitExe) { continue }
-                if ($old) { & $gitExe config --global --replace-all $p[1] $old 2>&1 | Out-Null }
-                else { & $gitExe config --global --unset-all $p[1] 2>&1 | Out-Null }
-                $n++
-            } elseif ($p[0] -eq 'env') {
-                if ($old) { [Environment]::SetEnvironmentVariable($p[1], $old, 'User') }
-                else { [Environment]::SetEnvironmentVariable($p[1], $null, 'User') }
-                $n++
-            }
-        } catch { }
-    }
-    Remove-Item -LiteralPath $script:ToolOwnedFile -Force -ErrorAction SilentlyContinue
-    $script:ToolOwnedSeen = $null
-    return $n
-}
-
-function Assert-ToolProxy {
-    $tp = $null
-    try { $tp = $script:Cfg.tool_proxy } catch { }
-    if ($null -eq $tp -or -not [bool]$tp.enabled) { return }
-    $relay = "http://127.0.0.1:$($script:RelayPort)"
-
-    $hosts = @()
-    try { if ($tp.git_hosts) { $hosts = @($tp.git_hosts) } } catch { }
-    if ($hosts.Count -gt 0) {
-        $gitExe = Get-GitExe
-        if (-not $gitExe) {
-            Write-Log '工具链代理: 未找到 git.exe, 跳过 git 配置' 'WARN'
-        } else {
-            $done = 0
-            foreach ($h in $hosts) {
-                if (-not $h) { continue }
-                $key = "http.https://$h/.proxy"
-                $cur = ''
-                try {
-                    $out = & $gitExe config --global --get $key 2>$null
-                    if ($LASTEXITCODE -eq 0 -and $out) { $cur = ([string]($out -join "`n")).Trim() }
-                } catch { }
-                if ($cur -eq $relay) {
-                    # 已经指向中转: 也记成自己的, 否则关了看门狗 git 会一直戳死端口
-                    Add-ToolOwned ("git`t{0}`t" -f $key)
-                    $done++
-                    continue
-                }
-                try {
-                    & $gitExe config --global --replace-all $key $relay 2>&1 | Out-Null
-                    if ($LASTEXITCODE -ne 0) { throw "git config 退出码 $LASTEXITCODE" }
-                    Add-ToolOwned ("git`t{0}`t{1}" -f $key, $cur)
-                    $done++
-                } catch {
-                    Write-Log ("工具链代理: 设置 $h 失败: " + $_.Exception.Message) 'WARN'
-                }
-            }
-            if ($done -gt 0) { Write-Log ("git 代理已就位: $done 个域名 -> $relay") 'EVT' }
-        }
-    }
-
-    if ([bool]$tp.env) {
-        $envDone = 0
-        foreach ($name in @('HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')) {
-            $old = [Environment]::GetEnvironmentVariable($name, 'User')
-            if ($old -eq $relay) { Add-ToolOwned ("env`t{0}`t" -f $name); $envDone++; continue }
-            try {
-                [Environment]::SetEnvironmentVariable($name, $relay, 'User')
-                Add-ToolOwned ("env`t{0}`t{1}" -f $name, [string]$old)
-                $envDone++
-            } catch { Write-Log ("工具链代理: 写环境变量 $name 失败: " + $_.Exception.Message) 'WARN' }
-        }
-        $np = [Environment]::GetEnvironmentVariable('NO_PROXY', 'User')
-        if ([string]::IsNullOrWhiteSpace($np)) {
-            try {
-                [Environment]::SetEnvironmentVariable('NO_PROXY', '127.0.0.1,localhost,::1', 'User')
-                Add-ToolOwned "env`tNO_PROXY`t"
-                $envDone++
-            } catch { }
-        }
-        if ($envDone -gt 0) { Write-Log ("环境变量已就位: HTTP_PROXY/HTTPS_PROXY/ALL_PROXY=$relay (只对之后新开的程序生效)") 'EVT' }
-    }
 }
 
 function Rotate-Logs {
@@ -206,7 +90,7 @@ function Protect-CacheFile {
     } catch { }
 }
 
-Write-Log '================ 代理看门狗 v3.11 启动 ================' 'START'
+Write-Log '================ 代理看门狗 v3.10 启动 ================' 'START'
 Rotate-Logs
 
 # ---------- 单实例互斥 ----------
@@ -1434,8 +1318,6 @@ if ($RepairNetwork) {
         # 强杀后内核可能还活着(作业对象没机会收), 用强停模式一次性收拾
         $note = [WdCleanup]::Run($script:PidFile, $script:BackupFile, $rp, $true)
         Write-RepairLog ("清理完成: " + $note)
-        # 一并撤掉 git / 环境变量里的中转(否则 git 还指着死端口)
-        try { Write-RepairLog ("工具链代理已还原: {0} 项" -f (Restore-ToolProxy)) } catch { }
         # 清状态文件(与正常退出保持一致, 避免下次启动误判)
         foreach ($f in @($script:PidFile, $script:BackupFile, $script:MarkerFile, $script:StopFile, (Join-Path $script:Root 'state\guard.pid'))) {
             try { if (Test-Path $f) { Remove-Item $f -Force -ErrorAction SilentlyContinue } } catch { }
@@ -2318,7 +2200,6 @@ function Reload-ConfigIfChanged {
     Read-GeoConfig $new
     Read-HealthConfig $new
     if ($script:TestUrlIdx -ge $script:TestUrls.Count) { $script:TestUrlIdx = 0 }
-    try { Restore-ToolProxy | Out-Null; Assert-ToolProxy } catch { }
     Write-Log 'config.json 已热更新(阈值/测速源/间隔生效; 端口类需重启)' 'EVT'
 }
 
@@ -3632,9 +3513,6 @@ try {
     [WdCleanup]::TakeOver($script:RelayPort)
     Write-OwnerMarker
     Write-Log "系统代理已接管 -> 127.0.0.1:$($script:RelayPort) (已写所有权标记)" 'EVT'
-    # 8.1) 工具链代理: 先撤上一次强杀残留的, 再按当前配置挂上(git / 环境变量)
-    try { $stale = Restore-ToolProxy; if ($stale -gt 0) { Write-Log "已撤掉上次残留的工具链代理: $stale 项" 'INFO' } } catch { }
-    try { Assert-ToolProxy } catch { Write-Log ('工具链代理配置失败: ' + $_.Exception.Message) 'WARN' }
     Start-Guardian | Out-Null
     # 父进程链诊断: 若从自动化宿主(命令运行器/IDE/脚本调度器)里启动, 宿主退出/重启时
     # 可能把整棵进程树静默终止 -> 关窗处理器来不及还原系统代理. 守护进程已改为 WMI 创建
@@ -3837,10 +3715,6 @@ try {
                 (Format-Bytes $sess.cUp), (Format-Bytes $sess.cDown), `
                 (Format-Bytes $sess.sUp), (Format-Bytes $sess.sDown), (Format-Bytes ($cAll + $sAll))) 'STAT'
         }
-    } catch { }
-    try {
-        $tn = Restore-ToolProxy
-        if ($tn -gt 0) { Write-Log "工具链代理已还原: $tn 项(git / 环境变量)" 'INFO' }
     } catch { }
     try {
         $note = [WdCleanup]::Run($script:PidFile, $script:BackupFile, $script:RelayPort, $false)

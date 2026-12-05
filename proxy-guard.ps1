@@ -60,11 +60,8 @@ if ($mPid -ne 0 -and $mPid -ne $ParentPid) {
 G-Log "守护启动: 盯住 watchdog PID=$ParentPid"
 
 # ---------- 主循环: 每秒检查两件事 ----------
-# toolproxy.owned 只在"git / 环境变量代理还没撤"时存在: 关窗口那种被系统直接收走的退出,
-# 看门狗来不及走到 finally, 标记已被清掉但它还在 -> 这种情况也要进修复流程.
-$toolOwned = Join-Path $Root 'state\toolproxy.owned'
 while ($true) {
-    if (-not (Test-Path $marker) -and -not (Test-Path $toolOwned)) {
+    if (-not (Test-Path $marker)) {
         G-Log '看门狗已正常退出(所有权标记已清除)，守护结束'
         exit 0
     }
@@ -80,7 +77,7 @@ while ($true) {
 G-Log "看门狗 PID=$ParentPid 异常消失，检查网络是否需要修复..."
 Start-Sleep -Milliseconds 1500      # 给可能正在进行的正常收尾留一点时间
 
-if (-not (Test-Path $marker) -and -not (Test-Path $toolOwned)) {
+if (-not (Test-Path $marker)) {
     G-Log '所有权标记已清除(正常收尾)，无需修复'
     exit 0
 }

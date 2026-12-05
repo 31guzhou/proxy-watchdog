@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.11（Windows）/ mac v0.1 · 代理看门狗
+# Proxy Watchdog v3.10（Windows）/ mac v0.1 · 代理看门狗
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -6,7 +6,7 @@
 
 | 项目 / Item | 值 / Value |
 |---|---|
-| 版本 / Version | Windows `watchdog.ps1` v3.11 · macOS `mac/watchdog.py` v0.1 |
+| 版本 / Version | Windows `watchdog.ps1` v3.10 · macOS `mac/watchdog.py` v0.1 |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
 | macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
 | Android 版 / Android port | **✅ 真机已跑通安装·自检·测速探针·真实切换（24 h 稳定性未验证）** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明、日常命令与真机故障记录见 [`android/README.md`](android/README.md) |
@@ -589,9 +589,6 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `health.timeout_ms` | `3500` | 单站点超时 / per-site timeout | ✅ |
 | `health.min_ok_ratio` | `0.6` | 至少多少比例站点可用才算好线 / fraction of sites that must work | ✅ |
 | `health.urls` | `gstatic/generate_204`、`baidu.com`、`bing.com` | 体检用的真实站点 / real sites used for the check | ✅ |
-| `tool_proxy.enabled` | `true` | 开着时自动给 git / 环境变量挂中转 / auto-proxy git and env vars while running | ✅ |
-| `tool_proxy.env` | `true` | 是否写用户环境变量 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY` / whether to write the user env vars | ✅ |
-| `tool_proxy.git_hosts` | GitHub 系列域名 / GitHub host list | 要挂代理的 git 域名 / git hosts to point at the relay | ✅ |
 
 ### `speed` — 测速 / measurement
 
@@ -624,27 +621,6 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `delay_url` | `http://www.gstatic.com/generate_204` | 节点延迟测试 URL / node delay URL | ✅ |
 | `side_restart_cooldown_seconds` | `60` | 端口挂死时的重启冷却 / restart cooldown for hung ports | ✅ |
 | `max_side_restarts` | `3` | 单侧最大重启次数 / max restarts per side | ✅ |
-
-### `tool_proxy` — 开看门狗就顺手把 git / 命令行挂上代理 / auto-proxy for git and CLI tools
-
-**中文**：开着看门狗时，它做两件事；退出（含 `-RepairNetwork` / “恢复网络”脚本）时**原样撤掉**，改过什么记在 `state\toolproxy.owned`：
-
-1. **git 全链路**：给 `git_hosts` 里每个域名写 `git config --global http.https://<域名>/.proxy http://127.0.0.1:17890`。这样 `clone / fetch / pull / push / submodule` 都走中转。git **不读**系统代理，也不读 `HTTPS_PROXY`，只认这份配置 —— 所以以前"开着看门狗 clone 还是很慢"，多半就是根本没走代理。
-2. **命令行工具**：写用户环境变量 `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY = http://127.0.0.1:17890`、`NO_PROXY = 127.0.0.1,localhost,::1`。pip / npm / curl / wget / yt-dlp / huggingface-cli 这类工具认这套。
-
-**不覆盖 / 注意**：
-
-- 环境变量只对**之后新启动**的进程生效。已经开着的终端、IDE、下载器要**重开**才吃到。
-- `git@github.com:` 这种 **SSH 遥控**不走中转（22 端口；中转只做 HTTP CONNECT 和 SOCKS5）。要借力就把远端改成 `https://`。
-- **WinHTTP 栈**（`netsh winhttp`，部分系统更新/服务用）不动：它需要管理员，本脚本刻意不碰。
-- 想加别的 git 域名（GitLab / Bitbucket）就往 `git_hosts` 里加一行，改完下一轮生效。
-
-**English**: While the watchdog runs it does two things and **undoes both on exit** (also from `-RepairNetwork` / the restore-network script); what it changed is tracked in `state\toolproxy.owned`:
-
-1. **Git, end to end**: writes `git config --global http.https://<host>/.proxy http://127.0.0.1:17890` for each entry in `git_hosts`, so `clone / fetch / pull / push / submodule` all go through the relay. Git ignores both the system proxy and `HTTPS_PROXY` — it only honours this config, which is why "the watchdog is running but the clone is still slow" usually means the traffic was never proxied at all.
-2. **CLI tools**: writes the user env vars `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY = http://127.0.0.1:17890` and `NO_PROXY = 127.0.0.1,localhost,::1`, which pip / npm / curl / wget / yt-dlp / huggingface-cli honour.
-
-**Not covered**: env vars only reach **newly started** processes (reopen the terminal, IDE or downloader); `git@github.com:` **SSH remotes** bypass the relay (port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the **WinHTTP** stack (`netsh winhttp`) is deliberately untouched because it needs admin. To cover more git hosts, add them to `git_hosts`.
 
 ### `clash` / `sakura` — 环境路径 / environment
 
@@ -1212,7 +1188,6 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
-| v3.11 | 工具链代理：开着看门狗就自动给 git（`http.<url>.proxy`）和 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 环境变量挂上中转，退出时原样撤掉（所有权记在 `state\toolproxy.owned`）；`-RepairNetwork` 与“恢复网络”脚本一并还原 / toolchain proxy: while the watchdog runs it points git (`http.<url>.proxy`) and the `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` env vars at the relay and removes them again on exit (ownership tracked in `state\toolproxy.owned`); `-RepairNetwork` and the restore-network script undo them too |
 | v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧；文档拆成 README / QUICKSTART / TROUBLESHOOTING / PITFALLS 并全部中英双语 / real fix for the Sakura side returning 502 (expired node domains → `sub_url` refresh), rule mode, the probe now gates the throughput sample, health tracked per side; docs split into README / QUICKSTART / TROUBLESHOOTING / PITFALLS, all bilingual |
 | v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`）/ first attempt on the Sakura side (DNS resolver) plus portability (`config.local.json` overlay, auto-detection, `-Setup`) |
 | v3.8 | 守护进程无窗口（`CREATE_NO_WINDOW`）/ windowless guard process (`CREATE_NO_WINDOW`) |
@@ -1233,4 +1208,4 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 ---
 
-*文档版本 / Doc version: 2026-12-05 · 程序 / Program: `watchdog.ps1` v3.11 · `mac/watchdog.py` v0.1 · 全部文档中英双语 / all docs are bilingual*
+*文档版本 / Doc version: 2026-12-03 · 程序 / Program: `watchdog.ps1` v3.10 · `mac/watchdog.py` v0.1 · 全部文档中英双语 / all docs are bilingual*

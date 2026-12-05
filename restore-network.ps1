@@ -191,28 +191,6 @@ if ($targetEnable -eq 0) {
 Say ("修复方案: {0}" -f $reason) 'Yellow'
 Set-SystemProxy -Enable $targetEnable -Server $targetServer
 
-# 一并撤掉看门狗加的 git / 环境变量代理, 否则 git 还指着死端口
-$ownedFile = Join-Path $Root 'state\toolproxy.owned'
-if (Test-Path $ownedFile) {
-    $gitExe = Get-Command git.exe -ErrorAction SilentlyContinue
-    foreach ($l in [System.IO.File]::ReadAllLines($ownedFile)) {
-        $p = $l.Split([char]9, 3)
-        if ($p.Length -lt 2) { continue }
-        $old = if ($p.Length -ge 3) { [string]$p[2] } else { '' }
-        try {
-            if ($p[0] -eq 'git' -and $gitExe) {
-                if ($old) { & $gitExe.Source config --global --replace-all $p[1] $old 2>&1 | Out-Null }
-                else { & $gitExe.Source config --global --unset-all $p[1] 2>&1 | Out-Null }
-            } elseif ($p[0] -eq 'env') {
-                if ($old) { [Environment]::SetEnvironmentVariable($p[1], $old, 'User') }
-                else { [Environment]::SetEnvironmentVariable($p[1], $null, 'User') }
-            }
-        } catch { }
-    }
-    Remove-Item $ownedFile -Force -ErrorAction SilentlyContinue
-    Say '已撤掉看门狗设置的 git / 环境变量代理' 'Green'
-}
-
 Start-Sleep -Milliseconds 500
 $st2 = Get-ProxyState
 Say ("修复后: ProxyEnable={0}  ProxyServer='{1}'" -f $st2.Enable, $st2.Server) 'Green'

@@ -629,44 +629,6 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 
 ---
 
----
-
-## I. 工具链代理：git 根本不读系统代理 / Toolchain proxy: git never reads the system proxy
-
-**中文**
-
-**现象**：看门狗明明在跑、系统代理也指着 `127.0.0.1:17890`，浏览器和部分程序都很快，**git clone / push 还是慢**，甚至超时。尤其是 agent 在终端里跑 clone 的时候，人容易先怀疑中转。
-
-**真因**（实测，不是猜的）：
-
-1. **git 不读系统代理，也不读 `HTTPS_PROXY`**。它只认自己的 `http.proxy` / `http.<url>.proxy` 配置。没配就是直连 —— 而直连 GitHub 在同一时段只有中转的 **约 1/3** 速度（实测 772 KB/s vs 2.03–2.21 MB/s，同一个 10.6 MB 包）。
-2. **中转本身不是瓶颈**。同一台中转：单连接大约是"直接连 Clash 7897"的 85–90%；3 路并行 1.11–1.25 MB/s（直接 7897 是 0.79–1.20）；小仓库 clone 固定开销两侧都约 1.6 s；`push --dry-run` 1.6 s 通过；上传 5 MB 到 Cloudflare 测速端点 —— **直连直接失败（42 s 超时），走中转 606 KB/s**。
-3. **每个新连接都要重握手**。走中转时 `github.com` 的 TLS 握手约 0.5 s（节点是 Reality 时更久），clone 要开好几条连接，这笔钱按连接数乘。所以"换节点协议"和"clone 快不快"是同一件事的两个面。
-
-**处理**（v3.11）：`tool_proxy` 段。启动时按 `git_hosts` 写 `git config --global http.https://<域名>/.proxy http://127.0.0.1:17890`，并写用户环境变量 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`；退出时把自己加的东西原样撤掉，所有权记在 `state\toolproxy.owned`，所以**不会留下"指向死端口"的 git 配置**（这正是加这个功能前的老毛病：配置是手写的、看门狗退出后没人撤）。
-
-**没覆盖**：SSH 遥控（`git@github.com:`，22 端口，中转只做 HTTP CONNECT / SOCKS5）；WinHTTP 栈（需管理员）；已经在运行的进程（环境变量只对新进程生效）。
-
-**版本**：v3.11。
-
-**English**
-
-**Symptom**: the watchdog is running and the system proxy points at `127.0.0.1:17890`, the browser and most apps are fast — yet **git clone / push is still slow**, sometimes timing out. When an agent runs the clone in a terminal, the relay is the first thing blamed.
-
-**Real causes** (measured, not guessed):
-
-1. **Git ignores the system proxy and `HTTPS_PROXY`.** It only honours its own `http.proxy` / `http.<url>.proxy` config. Without it the traffic is direct — and direct GitHub ran at **about 1/3** of the relay's speed in the same window (772 KB/s vs 2.03–2.21 MB/s for the same 10.6 MB tarball).
-2. **The relay is not the bottleneck.** Against the same relay: a single connection runs at 85–90 % of talking to Clash's port 7897 directly; 3 in parallel gave 1.11–1.25 MB/s (0.79–1.20 direct); the fixed cost of a small clone was ~1.6 s either way; `push --dry-run` completed in 1.6 s; uploading 5 MB to Cloudflare's speed endpoint **failed entirely when direct (42 s timeout) and ran at 606 KB/s through the relay**.
-3. **Every new connection pays a fresh handshake.** Through the relay the `github.com` TLS handshake takes ~0.5 s (more on a Reality node), and a clone opens several connections — so the cost multiplies.
-
-**Fix** (v3.11): the `tool_proxy` block. On start it writes `git config --global http.https://<host>/.proxy http://127.0.0.1:17890` for each entry in `git_hosts` and sets the user env vars `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`; on exit it removes exactly what it added, tracked in `state\toolproxy.owned`, so it **never leaves a git config pointing at a dead port** (the old bug: the config was hand-written and nobody removed it after the watchdog exited).
-
-**Not covered**: SSH remotes (`git@github.com:`, port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the WinHTTP stack (needs admin); already-running processes (env vars only reach new ones).
-
-**Version**: v3.11.
-
----
-
 ## 时间线 / Timeline
 
 | 版本 / Version | 这一版主要在解决什么 / What this version mainly solved |
@@ -684,6 +646,5 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 | v3.8 | 守护进程无窗口 / windowless guard process |
 | v3.9 | Sakura 整侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` / `-Setup`） / first Sakura-side diagnosis (DNS resolver) + portability (`config.local.json` / `-Setup`) |
 | v3.10 | Sakura 真因：节点域名过期（`sub_url` 刷新）、rule 模式、探测为门槛、体检按侧 / real Sakura cause: expired node domains (`sub_url` refresh), rule mode, probe as threshold, per-side health |
-| v3.11 | 工具链代理：git 不读系统代理（写 `http.<url>.proxy`）、CLI 环境变量，退出时全部撤掉 / toolchain proxy: git ignores the system proxy (write `http.<url>.proxy`) plus CLI env vars, all undone on exit |
 | android v0.2 | Termux 单实例锁 + `stop.sh`（PR #2，真机验收） / Termux single-instance lock + `stop.sh` (PR #2, verified on a device) |
 | mac v0.1 | macOS 移植（PR #1，真机验收） / macOS port (PR #1, verified on a device) |

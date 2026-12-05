@@ -7,7 +7,7 @@
 | 项目 / Item | 值 / Value |
 |---|---|
 | 版本 / Version | Windows `watchdog.ps1` v3.10 · macOS `mac/watchdog.py` v0.1 |
-| 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
+| 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in）；装了 PowerShell 7 时启动器优先用 `pwsh`——5.1 会把全角字符在控制台打印两遍 / PS 5.1 draws full-width chars twice on the console, so the launchers prefer `pwsh` when present |
 | macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
 | Android 版 / Android port | **✅ 真机已跑通安装·自检·测速探针·真实切换（24 h 稳定性未验证）** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明、日常命令与真机故障记录见 [`android/README.md`](android/README.md) |
 | iPad 版 / iPadOS port | **⚠️ 控制口侧已验证，iPad 侧未验证** · [`ipad/`](ipad/)：iPadOS 没有 shell，单文件 Python（只用标准库）跑在 a-Shell / iSH 里，判据与 Android 版逐条一致，同样只奶云；前提、命令与故障处理见 [`ipad/README.md`](ipad/README.md) |

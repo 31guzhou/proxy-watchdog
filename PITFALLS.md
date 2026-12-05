@@ -629,6 +629,48 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 
 ---
 
+## I. 控制台显示 / Console display
+
+### I1. 中文在窗口里每个字显示两遍 / Every CJK character is drawn twice
+
+**中文**
+
+**现象**：`恢复网络.cmd` 的窗口里出现 `系系统统代代理理已已是是直直连连（（没没有有填填代代理理服服务务器器））`，全角标点也双份，
+后面紧跟一大串空格再把 `联网自检` 挤到同一行；而 `[INFO ]`、`ProxyEnable=1` 这些 ASCII 部分正常。
+叠的部分每次都是**会话最开始那一屏**，后面的行都正常。
+
+**根因**：PowerShell 5.1 写控制台的路径会把全角字符填进两个单元格，缓冲区里就是 `U+672C U+672C` 两个真字符（用 UI Automation 读回来验证过），
+不是字形渲染毛刺。所以**改文案、改编码、改字体、改窗口大小全都没用**——文件、日志、重定向输出一直是单份的。
+
+**处理**：三个短脚本的启动器（`恢复网络.cmd` / `停止看门狗.cmd` / `查流量.cmd`）优先用 `pwsh.exe`，只有找不到时才回退 `powershell.exe`。
+看门狗本体仍跑 5.1（`.NET 9` 下那段 C# 需要去掉 `-ReferencedAssemblies` 并加 `-IgnoreWarnings` 才能编译，未切换）。
+
+**验证**：同一台机器、同一终端、同一个 `restore-network.ps1`、同样 `chcp 65001`，PS 5.1 连续复现（缓冲区 dup=20），
+PS 7.7.0 为 dup=0；`traffic.ps1`、`stop-watchdog.ps1` 在 PS 7 下全流程通过，系统代理与 `state\` 无副作用。
+
+**版本**：工具层改动，不动看门狗版本号。
+
+**English**
+
+**Symptom**: in the `恢复网络.cmd` window every CJK character appears twice (`系系统统代代理理…`), full-width punctuation too,
+followed by a run of spaces that pushes `联网自检` onto the same line; ASCII parts such as `[INFO ]` and `ProxyEnable=1` are fine.
+It always hits the **first screenful of a session**; later lines are clean.
+
+**Root cause**: the PowerShell 5.1 console-write path fills wide characters into two cells, so the buffer really holds two chars
+(`U+672C U+672C`, verified by reading the buffer back with UI Automation) — it is not a glyph-rendering artefact.
+Changing the wording, the encoding, the font or the window size therefore never helps: files, logs and redirected output are single all along.
+
+**Fix**: the three short launchers (`恢复网络.cmd`, `停止看门狗.cmd`, `查流量.cmd`) prefer `pwsh.exe` and fall back to `powershell.exe`.
+The watchdog itself still runs on 5.1 (under `.NET 9` its C# block needs `-ReferencedAssemblies` dropped and `-IgnoreWarnings` added before it compiles).
+
+**Verification**: same machine, same terminal, same `restore-network.ps1`, same `chcp 65001`: PS 5.1 reproduced it back to back (buffer dup=20),
+PS 7.7.0 gave dup=0; `traffic.ps1` and `stop-watchdog.ps1` ran end to end under PS 7 with no side effects on the system proxy or `state\`.
+
+**Version**: tooling change, no watchdog version bump.
+
+
+---
+
 ## 时间线 / Timeline
 
 | 版本 / Version | 这一版主要在解决什么 / What this version mainly solved |
@@ -648,3 +690,4 @@ What was optimized: the side that fails probing **skips** the throughput test (s
 | v3.10 | Sakura 真因：节点域名过期（`sub_url` 刷新）、rule 模式、探测为门槛、体检按侧 / real Sakura cause: expired node domains (`sub_url` refresh), rule mode, probe as threshold, per-side health |
 | android v0.2 | Termux 单实例锁 + `stop.sh`（PR #2，真机验收） / Termux single-instance lock + `stop.sh` (PR #2, verified on a device) |
 | mac v0.1 | macOS 移植（PR #1，真机验收） / macOS port (PR #1, verified on a device) |
+| 工具层 / tooling | 三个短脚本的启动器优先 `pwsh`（5.1 会把全角字符打印两遍，见 I1） / three short launchers prefer `pwsh` (PS 5.1 doubles full-width chars, see I1) |

@@ -4,7 +4,11 @@ title Stop Proxy Watchdog
 cd /d "%~dp0"
 echo Stopping proxy watchdog, please wait...
 echo.
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop-watchdog.ps1"
+rem Prefer PowerShell 7: PowerShell 5.1 prints full-width chars twice on this console.
+set "PSEXE=powershell.exe"
+where pwsh.exe >nul 2>&1
+if not errorlevel 1 set "PSEXE=pwsh.exe"
+"%PSEXE%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0stop-watchdog.ps1"
 set "RC=%ERRORLEVEL%"
 echo.
 if "%RC%"=="0" (

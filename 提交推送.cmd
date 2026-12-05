@@ -5,7 +5,6 @@ setlocal enableextensions
 cd /d "%~dp0"
 
 set "WD_URL=http://127.0.0.1:17890"
-set "SNAP_SRC=D:\exper\_session_20261127_watchdog"
 set "GIT=C:\Program Files\Git\cmd\git.exe"
 if not exist "%GIT%" set "GIT=git"
 
@@ -20,17 +19,10 @@ if errorlevel 1 (
     echo [WARN] Watchdog relay 127.0.0.1:17890 is NOT listening.
     echo        Will try a DIRECT push instead ^(scoped git proxy bypassed^).
 ) else (
-    echo [INFO] Watchdog relay 17890 is up - GitHub traffic uses it automatically.
+    echo [INFO] Watchdog relay 17890 is up - push tries direct first, then retries via relay.
 )
 
-rem ---- 2) sync session docs snapshot ----------------------------------
-if exist "%SNAP_SRC%\*.md" (
-    if not exist "%~dp0docs\session-20261127-watchdog" mkdir "%~dp0docs\session-20261127-watchdog"
-    echo [INFO] syncing session docs snapshot from "%SNAP_SRC%" ...
-    copy /y "%SNAP_SRC%\*.md" "%~dp0docs\session-20261127-watchdog\" >nul
-)
-
-rem ---- 3) stage -------------------------------------------------------
+rem ---- 2) stage -------------------------------------------------------
 "%GIT%" add -A
 if errorlevel 1 goto fail
 
@@ -40,7 +32,7 @@ if not errorlevel 1 (
     goto push
 )
 
-rem ---- 4) commit ------------------------------------------------------
+rem ---- 3) commit ------------------------------------------------------
 set "MSG=%~1"
 if "%MSG%"=="" set "MSG=update: %DATE% %TIME%"
 rem NOTE: do NOT echo %MSG% here - a ">" inside the message would be parsed as a
@@ -50,7 +42,7 @@ echo [INFO] committing ^(message is shown by git below^) ...
 if errorlevel 1 goto fail
 
 :push
-rem ---- 5) push (relay first, direct fallback) -------------------------
+rem ---- 4) push (relay first, direct fallback) -------------------------
 echo [INFO] pushing to origin/main ...
 if defined PROXY_DOWN goto push_direct
 "%GIT%" push

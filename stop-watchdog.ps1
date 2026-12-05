@@ -1,4 +1,4 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 <#
     停止看门狗 / Stop Proxy Watchdog
     ------------------------------------------------------------

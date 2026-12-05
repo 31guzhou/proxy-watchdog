@@ -175,13 +175,26 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 }
 
 function Set-SystemProxy {
-    param([int]$Enable, [string]$Server)
+    param([int]$Enable, [string]$Server, $Vals = $null)
     try {
         Set-ItemProperty -Path $RegPath -Name ProxyEnable -Value $Enable -Type DWord -ErrorAction SilentlyContinue
         if ([string]::IsNullOrEmpty($Server)) {
             Remove-ItemProperty -Path $RegPath -Name ProxyServer -ErrorAction SilentlyContinue
         } else {
             Set-ItemProperty -Path $RegPath -Name ProxyServer -Value $Server -Type String -ErrorAction SilentlyContinue
+        }
+        # PAC 和"代理例外"也算系统代理设置: 备份里有就一起还原。
+        # 看门狗接管时会删掉 AutoConfigURL, 强杀路径若不还原, PAC 就永久丢了。
+        if ($null -ne $Vals) {
+            foreach ($name in @('AutoConfigURL', 'ProxyOverride')) {
+                if (-not $Vals.ContainsKey($name)) { continue }
+                $v = $Vals[$name]
+                if ($v.Count -ge 2 -and $v[1] -eq 'DEL') {
+                    Remove-ItemProperty -Path $RegPath -Name $name -ErrorAction SilentlyContinue
+                } elseif ($v.Count -ge 3) {
+                    Set-ItemProperty -Path $RegPath -Name $name -Value ([string]$v[2]) -Type String -ErrorAction SilentlyContinue
+                }
+            }
         }
         Broadcast-ProxyChange
         return $true
@@ -359,7 +372,7 @@ if ($st.Enable -eq 1 -and (Test-OwnRelayServer $st.Server $ownPorts)) {
                     $en = 0; $srv = ''
                 }
             }
-            if (Set-SystemProxy -Enable $en -Server $srv) {
+            if (Set-SystemProxy -Enable $en -Server $srv -Vals $vals) {
                 Say ('  已按备份还原: ProxyEnable={0}  ProxyServer={1}' -f $en, $(if ([string]::IsNullOrEmpty($srv)) { "(空)" } else { $srv })) 'Green'
                 $applied = $true
                 $changed = $true
@@ -372,6 +385,9 @@ if ($st.Enable -eq 1 -and (Test-OwnRelayServer $st.Server $ownPorts)) {
             $changed = $true
         }
     }
+} elseif ($st.Enable -eq 1 -and [string]::IsNullOrEmpty($st.Server)) {
+    # ProxyEnable=1 但没有服务器 = 直连, 常见于看门狗已自行还原之后
+    Say '  系统代理已是直连(没有填代理服务器), 无需处理。' 'Green'
 } elseif ($st.Enable -eq 1) {
     # 不由本看门狗接管: 只提示, 不动用户设置
     $p = Get-ServerPort $st.Server

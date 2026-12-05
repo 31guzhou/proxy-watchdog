@@ -5,7 +5,12 @@
     只做一件事: 检查并修复系统代理设置。
     不启动看门狗、不动任何代理进程、不影响你正在用的东西。
     用法: 双击 恢复网络.cmd
+    看门狗正在运行时默认不动(10 秒内就会被它改回去, 改了等于白改);
+    真要强制还原当前状态: powershell -File restore-network.ps1 -Force
 #>
+param(
+    [switch]$Force
+)
 $ErrorActionPreference = 'Stop'
 $Root     = $PSScriptRoot
 $RegPath  = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
@@ -115,8 +120,14 @@ Say '================ 恢复网络 ================' 'Green'
 $st = Get-ProxyState
 Say ("当前系统代理: ProxyEnable={0}  ProxyServer='{1}'  AutoConfigURL='{2}'" -f $st.Enable, $st.Server, $st.AutoConf)
 
-if ($st.Enable -eq 0 -and [string]::IsNullOrEmpty($st.Server)) {
-    Say '系统代理本来就是关闭状态，无需修复。' 'Green'
+$watchdogRunning = Get-WatchdogRunning
+
+# 没有代理服务器 = 直连: 这就是"你电脑本身的网络", 无需修复
+if ([string]::IsNullOrEmpty($st.Server) -and [string]::IsNullOrEmpty($st.AutoConf)) {
+    Say '系统代理已是直连（没有填代理服务器），无需修复。' 'Green'
+    if ($watchdogRunning) {
+        Say '  看门狗正在运行，但它只做中转，没有接管系统代理。' 'DarkGray'
+    }
     Say ("联网自检: " + $(if (Test-WinInet 'http://www.baidu.com') { '正常' } else { '失败(可能没连网)' }))
     Say '================ 结束 ================' 'Green'
     exit 0
@@ -145,15 +156,21 @@ if (-not $dead) {
     exit 0
 }
 
-$watchdogRunning = Get-WatchdogRunning
-if ($watchdogRunning) {
-    Say '检测到看门狗正在运行，但系统代理指向的端口是死的，仍会修复。' 'Yellow'
+# 端口死了且在修: 看门狗正在运行时改了也会被它改回去
+if ($watchdogRunning -and -not $Force) {
+    Say '检测到看门狗正在运行，系统代理由它接管 —— 这里改直连会被它立刻改回去。' 'Yellow'
+    Say '要彻底恢复: 先双击 停止看门狗.cmd, 再运行本脚本。' 'Yellow'
+    Say '（确实要强制修复当前状态: powershell -File restore-network.ps1 -Force）' 'DarkGray'
+    Say '================ 结束 ================' 'Green'
+    exit 0
 }
 
-# 选一个可用的还原目标
+# 选一个还原目标: 先看崩溃前备份。备份里没有代理服务器就还成直连,
+# 不能因为"7897 端口活着"就替你接管 —— 那等于把代理硬塞给你。
 $targetEnable = 0
 $targetServer = ''
 $reason = '没有可用的代理，关闭系统代理(直连上网)'
+$fromBackup = $false
 
 $backupFile = Join-Path $Root 'state\sysproxy.backup'
 if (Test-Path $backupFile) {
@@ -163,18 +180,38 @@ if (Test-Path $backupFile) {
             $p = $line.Split([char]9, 3)
             if ($p.Length -ge 2) { $vals[$p[0]] = $p }
         }
+        $be = -1
+        if ($vals.ContainsKey('ProxyEnable') -and $vals['ProxyEnable'].Length -ge 3) {
+            $tmp = 0
+            if ([int]::TryParse([string]$vals['ProxyEnable'][2], [ref]$tmp)) { $be = $tmp }
+        }
+        $bs = ''
         if ($vals.ContainsKey('ProxyServer') -and $vals['ProxyServer'][1] -eq 'SZ' -and $vals['ProxyServer'].Length -ge 3) {
-            $bs = [string]$vals['ProxyServer'][2]
-            $bp = Get-ServerPort $bs
-            if ($bs -and $bp -and (Test-Loopback $bs) -and (Test-LocalPort $bp)) {
-                $targetEnable = 1; $targetServer = $bs
-                $reason = "按崩溃前备份还原到 $bs (端口存活)"
+            $bs = ([string]$vals['ProxyServer'][2]).Trim()
+        }
+        if ($be -ge 0) {
+            $fromBackup = $true
+            if ($be -eq 1 -and $bs) {
+                $bp = Get-ServerPort $bs
+                if ($bp -and (Test-Loopback $bs) -and (Test-LocalPort $bp)) {
+                    $targetEnable = 1; $targetServer = $bs
+                    $reason = "按崩溃前备份还原到 $bs (端口存活)"
+                } else {
+                    $targetEnable = 0; $targetServer = ''
+                    $reason = "备份里的 $bs 已经不在监听 -> 还原为直连"
+                }
+            } elseif ($be -eq 1) {
+                $targetEnable = 1; $targetServer = ''
+                $reason = '按崩溃前备份还原为直连(原本就没填代理服务器)'
+            } else {
+                $targetEnable = 0; $targetServer = ''
+                $reason = '按崩溃前备份还原为直连(原本就关闭代理)'
             }
         }
     } catch { }
 }
 
-if ($targetEnable -eq 0) {
+if (-not $fromBackup) {
     $cands = @(
         @{ Port = 12450; Server = 'http://127.0.0.1:12450'; Name = 'SakuraCat' },
         @{ Port = 7897;  Server = 'http://127.0.0.1:7897';  Name = 'Clash Verge' }
@@ -182,7 +219,7 @@ if ($targetEnable -eq 0) {
     foreach ($c in $cands) {
         if (Test-LocalPort $c.Port) {
             $targetEnable = 1; $targetServer = $c.Server
-            $reason = "发现 $($c.Name) 正在运行(端口 $($c.Port))，接管为系统代理"
+            $reason = "没有崩溃前备份，发现 $($c.Name) 正在运行(端口 $($c.Port))，接管为系统代理"
             break
         }
     }

@@ -52,8 +52,9 @@ Start-Process 'D:\all\1-vpn\恢复网络.cmd'
 | Sakura 配置 | `%APPDATA%\SakuraCat\SakuraCat\config.json`（**加密**）；前端运行时写 `config.json.tmp`（明文） |
 | 看门狗入口 | HTTP `127.0.0.1:17890`、SOCKS5 `127.0.0.1:17891` |
 | 系统代理 | 由看门狗接管为 `127.0.0.1:17890`，退出时还原/关闭 |
-| GitHub 私仓 | `https://github.com/31guzhou/proxy-watchdog`（私有，`main`，4 个提交；`gh` 账号 `31guzhou`） |
-| GitHub 访问 | `github.com:443` 直连被**间歇阻断**；git 已全局 scoped 到 `http://127.0.0.1:17890`（看门狗中转，需看门狗在跑）；gh 需 `$env:HTTPS_PROXY` 或 `带代理运行.cmd` |
+| GitHub 仓库 | `https://github.com/31guzhou/proxy-watchdog`（**公开 / public**，`main` 分支；`gh` 账号 `31guzhou`） |
+| GitHub 访问 | `github.com:443` 直连**间歇**被阻断。**没有任何全局 git proxy 配置**：`提交推送.cmd` 先直连、失败再显式经 `127.0.0.1:17890` 重试（须看门狗在跑）。gh / npm 用 `带代理运行.cmd`（只影响该窗口）或 `git -c http.proxy=http://127.0.0.1:17890` |
+| PowerShell | 系统自带 **5.1**；另装了 **7.7.0**（`pwsh.exe`，商店 MSIX）。三个短脚本启动器优先 `pwsh` —— **5.1 会把全角字符在控制台打印两遍**（`PITFALLS.md` I1）。看门狗本体仍跑 5.1 |
 
 ---
 

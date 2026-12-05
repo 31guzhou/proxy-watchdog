@@ -156,3 +156,18 @@
 - **实测**：`OpenConsole` 计数=1、可见窗口只有 `Proxy Watchdog`、静默强杀自愈 **2.6 s** 且全程无新窗口。
 - **当前运行状态**：v3.8 在跑（脱离启动，pid 23644），系统代理 `127.0.0.1:17890` → Clash/奶云（US），`连通 C=3/3`；守护 pid=32584（无窗口）。
 - **判断"是否多开控制台"的可靠方法**：`(Get-Process OpenConsole).Count` 应为 1（WT 托管的伪控制台下 `IsWindowVisible` 不可信）。
+
+## 十四、v3.10 现状（2026-12-05 19:20）+ 工具层增量
+
+- **看门狗本体**：v3.10，代码未改动。
+- **控制台叠字定位**（用户反复反馈"中文每个字重复"）：不是文件、不是编码、不是字体、不是折行、不是窗口重排。
+  - 证据：文件字节级扫描 0 处叠字；同一字符串写入 `logs\restore_*.log` 与重定向输出全为单份；
+    用 UI Automation 读 Windows Terminal 的缓冲区，PS 5.1 那次是 `U+672C U+672C` 两个真字符（dup=20），且换行丢失、后续行被并进同一行。
+  - 对照实验：同机、同终端、同 `chcp 65001`、同一份 `restore-network.ps1` —— **PS 5.1 复现，PS 7.7.0 dup=0**。
+  - 结论：PowerShell 5.1 写控制台的路径把全角字符填进两个单元格。纯显示问题，文件/日志/功能都正常。
+- **改动**：`恢复网络.cmd` / `停止看门狗.cmd` / `查流量.cmd` 三个启动器改为优先 `pwsh.exe`，缺失时回退 `powershell.exe`（两条分支都实测）。
+- **PS 7 兼容性体检**：6 个 `.ps1` 解析全通过；5 个 JSON 解析键数一致；P/Invoke `Add-Type`、互斥体、CIM、注册表正常；
+  `traffic.ps1`、`stop-watchdog.ps1` 在 PS 7.7 下全流程通过（系统代理与 `state\` 无副作用）。
+- **未切换的部分**：`watchdog.ps1` 的内联 C# 在 .NET 9 下编译失败——`TcpClient` 缺引用（去掉 `-ReferencedAssemblies` 即可）、
+  `WebRequest.Create` 的 `SYSLIB0014` 告警被当错误（加 `-IgnoreWarnings` 即可）。修法已验证可行但**未改**，看门狗仍跑 5.1。
+- **当前状态**：看门狗未运行；系统代理 `ProxyEnable=1` + 空服务器（直连）；`state\` 无 `pids.txt` / `proxy.owned` 残留。

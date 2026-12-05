@@ -430,11 +430,11 @@ curl.exe -sS --noproxy '*' --socks5-hostname 127.0.0.1:17891 -m 15 -o NUL -w "%{
 
 **中文**
 
-中转口是**标准 HTTP 代理**，支持 `CONNECT`（HTTPS 隧道），所以 git / gh / npm / pip / curl 都能直接用。本机已经这样配置好：
+中转口是**标准 HTTP 代理**，支持 `CONNECT`（HTTPS 隧道），所以 git / gh / npm / pip / curl 都能直接用。本机现状：
 
 | 工具 / Tool | 现状 / Status |
 |---|---|
-| **git** | 已**全局配置**（`%USERPROFILE%\.gitconfig`）：`github.com`、`api.github.com`、`codeload.github.com`、`raw.githubusercontent.com`、`objects.githubusercontent.com`、`gist.github.com`、`gist.githubusercontent.com` 七个域名自动走 `http://127.0.0.1:17890` → `git clone / pull / push` **不需要加任何参数** |
+| **git** | **没有任何全局配置**（`.gitconfig` 里的 `http.<url>.proxy` 已清空）。`提交推送.cmd` 先直连、失败再显式经 `http://127.0.0.1:17890` 重试；手动加一次即可：`git -c http.proxy=http://127.0.0.1:17890 -c https.proxy=http://127.0.0.1:17890 push`。直连**间歇**可用——先直连、失败再走中转，比全部强制走中转更快 |
 | **gh / npm / pip / curl 等** | 双击 **`带代理运行.cmd`**：它会检查 17890 是否在监听，然后开一个已设好 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` / `NO_PROXY` 的窗口；也可以直接带命令：`带代理运行.cmd gh repo view 31guzhou/proxy-watchdog` |
 | **临时单条命令** | PowerShell：`$env:HTTPS_PROXY='http://127.0.0.1:17890'`（只对当前会话有效） |
 
@@ -996,7 +996,7 @@ Commit and push in one command (`-q` runs non-interactively and reports via exit
 8. mihomo 要 `-d <配置目录>` 才能找到 geo 文件。 / mihomo needs `-d` for geo files.
 9. `icacls` 收紧用 `(M)`，用 `(R,W)` 会让原子替换失败。 / Use `(M)`.
 10. 复杂命令先写成临时 `.ps1` 再执行，避免引号地狱。 / Write complex commands to a temp `.ps1` first.
-11. **本机直连 GitHub 常被阻断**：git 已全局配置为对 GitHub 七个域名走 `http://127.0.0.1:17890`（看门狗中转），`git push/clone` 无需额外参数，但**看门狗必须在跑**；`gh` 需要先 `$env:HTTPS_PROXY='http://127.0.0.1:17890'` 或用 `带代理运行.cmd`。详见第 5.1 节。 / Direct GitHub access is often blocked here: git is globally scoped to the watchdog relay (requires it running); `gh` needs `$env:HTTPS_PROXY` or the launcher. See 5.1.
+11. **本机直连 GitHub 常被阻断**：现在**没有任何全局 git proxy 配置**——`提交推送.cmd` 先直连、失败再显式经 `http://127.0.0.1:17890` 重试（须看门狗在跑）；手动请用 `git -c http.proxy=http://127.0.0.1:17890 push`；`gh` 需要先 `$env:HTTPS_PROXY='http://127.0.0.1:17890'` 或双击 `带代理运行.cmd`（只影响该窗口）。详见第 5.1 节。 / Direct GitHub access is often blocked here, but **nothing is configured globally**: `提交推送.cmd` tries direct first, then retries through the relay; for manual commands use `git -c http.proxy=...`; `gh` needs `$env:HTTPS_PROXY` or the launcher. See 5.1.
 12. **`edit` 类工具保存后会丢掉 BOM**：每次都必须在**所有编辑结束后**重新补 BOM（否则 PS 5.1 按 GBK 读，中文注释把脚本解析搞崩，报 `Unexpected token`，且没有任何明显线索）。补完立刻 `Parser::ParseFile`。 / Editing tools strip the BOM: re-add it after the *last* edit, then parse-check.
 13. **异常退出守护必须是"独立进程 + 独立控制台"**：不能放进作业对象（否则跟内核一起被连带杀死），也不能挂在看门狗的控制台上（关窗时一起收到 CTRL_CLOSE）。抢占用的是 `Start-Process -WindowStyle Hidden`，用 `state\guard.pid` + 命令行特征做安全识别（绝不按 PID 盲杀）。 / The guard must be a separate process with its own console, outside the job object.
 
@@ -1187,6 +1187,7 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| 工具层 / tooling | 三个短脚本启动器（`恢复网络.cmd` / `停止看门狗.cmd` / `查流量.cmd`）优先用 `pwsh`——PowerShell 5.1 会把全角字符在控制台打印两遍，见 [PITFALLS](PITFALLS.md) I1 / the three short launchers prefer `pwsh`: PowerShell 5.1 draws full-width characters twice on the console, see PITFALLS I1 |
 | v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧；文档拆成 README / QUICKSTART / TROUBLESHOOTING / PITFALLS 并全部中英双语 / real fix for the Sakura side returning 502 (expired node domains → `sub_url` refresh), rule mode, the probe now gates the throughput sample, health tracked per side; docs split into README / QUICKSTART / TROUBLESHOOTING / PITFALLS, all bilingual |
 | v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`）/ first attempt on the Sakura side (DNS resolver) plus portability (`config.local.json` overlay, auto-detection, `-Setup`) |
 | v3.8 | 守护进程无窗口（`CREATE_NO_WINDOW`）/ windowless guard process (`CREATE_NO_WINDOW`) |

@@ -14,7 +14,7 @@ Up and running within three commands. Everything machine-specific — where the 
 
 | | Windows | macOS | Android |
 |---|---|---|---|
-| 前置 / Prerequisite | PowerShell 5.1+（系统自带） / built in | Python 3（系统自带） / built in | Termux |
+| 前置 / Prerequisite | PowerShell 5.1+（系统自带；装了 PowerShell 7 时启动器自动优先 `pwsh`——5.1 会把全角字符在控制台打印两遍）/ 5.1+ built in; launchers prefer `pwsh` when installed (5.1 draws full-width chars twice) | Python 3（系统自带） / built in | Termux |
 | 客户端 / Client | Clash Verge / Clash Verge Rev | Clash Verge Rev | Clash Meta for Android 或 FlClash / Clash Meta for Android or FlClash |
 | 一侧即可 / One side is enough | 是：只装一个客户端也能跑，另一侧自动禁用 / Yes: one client alone is enough, the other side is disabled automatically | 同左 / Same as above | — |
 

@@ -4,7 +4,7 @@
 
 This directory holds **documentation snapshots published together with the project**.
 
-> 仓库 / Repository: `https://github.com/31guzhou/proxy-watchdog`（**私有 / private**）
+> 仓库 / Repository: `https://github.com/31guzhou/proxy-watchdog`（**公开 / public**）
 
 
 ## 1. 使用手册 / User manual
@@ -25,15 +25,15 @@ This directory holds **documentation snapshots published together with the proje
 | `03-TODO.md` | 待办与改进计划（P1/P2/P3）/ TODO and roadmap |
 | `04-HANDOFF.md` | 交接文档：环境事实、文件地图、函数地图、踩坑清单、禁区 / handoff for the next agent |
 
-> ⚠️ **快照说明 / Snapshot notice**
-> 这些是 2026-11-27 的**发布快照**。编写期间的工作副本位于
-> `D:\exper\_session_20261127_watchdog\`（其中 `00-INDEX.md` 为最新版）。
-> 两者内容如有差异，以仓库内快照为准交付，以工作副本为准继续编辑；
-> 更新时请把工作副本重新复制到本目录并提交。
+> ⚠️ **维护说明 / Maintenance note**
+> 本目录就是**唯一有效版本**，直接用 `提交推送.cmd` 提交即可。
+> 2026-12-05 起 `提交推送.cmd` **不再从 `D:\exper\_session_20261127_watchdog` 同步**，
+> 那个目录是 2026-11-27 时期的旧工作副本，已停用；如遇内容不一致，一律以本目录为准。
 >
-> These files are a **publish snapshot** dated 2026-11-27. The working copies live in
-> `D:\exper\_session_20261127_watchdog\`. When they diverge, this folder is what ships and
-> the working copy is what gets edited — re-copy and commit to refresh.
+> This folder is **the only authoritative copy**; commit it with `提交推送.cmd`.
+> Since 2026-12-05 the launcher **no longer syncs** from
+> `D:\exper\_session_20261127_watchdog` (a legacy working copy from 2026-11-27).
+> If they ever diverge, this folder wins.
 
 ## 3. 不发布的内容 / Not published
 

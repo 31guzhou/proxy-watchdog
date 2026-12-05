@@ -651,3 +651,23 @@ stop 脚本与下次启动自愈都能修，但用户不会去按，体验上就
 - 修复：新增 `Repair-SakuraDns`（剔除 DNS 组里名字带 udp 的解析器，保留 DoH/DoT，幂等），在「抓取后」和「复用缓存前」各调用一次；`cache_days` 的 `[int]` 换成 `[double]`。
 - 结果（重启后 2 分钟）：`探测 Sakura=175–246ms`、吞吐 `528KB/s`（Clash 105）、`连通 S=3/3`、出口 `103.172.183.75 SG`，中转自动切到 `SakuraCat:12450`。
 - 附带发现：缓存里的端点（`ioioioioioio.com`）与今天订阅里的端点（`tube-cat.com`/`catcat321.com`）**0 重合**——抓取只是让前端把它自己的离线配置再吐一遍，不会真去拉订阅。这一点与全灭无关，但值得记着。
+
+## 2026-12-05 · 控制台叠字（PowerShell 5.1）与启动器切 pwsh
+
+- **用户报告**：`恢复网络` 窗口里整行中文变成 `系系统统代代理理…`，全角标点也双份，`联网自检` 被挤到同一行。此前多次反馈，一直没找到，曾怀疑是文案里的叠字。
+- **先排除文案**：对 30 个 `.ps1/.cmd/.md/.json` 做字节级 + 正则扫描，19 处相邻重字全是正常词（明明、往往、双双、"项目目录"）。文件里没有叠字。
+- **再排除字符串**：同一 `$Msg` 写入 `logs\restore_*.log`（8 次）与 `logs\watchdog_*.log` 的单份；重定向到文件也是单份。内存里的字符串是对的。
+- **拿到现场**：枚举可见窗口发现用户那个窗口是 **Windows Terminal**（`%%Startup` 键不存在，默认终端仍是 conhost）。用 UI Automation 直接读 TermControl 的文本缓冲区：
+  看门狗窗口里那段是 `本本机机记记账账(今今日日)`，字符码 `U+672C U+672C`，是**两个真实字符**，并且换行丢失、多行被并成一行；ASCII 部分（`[INFO ]`、`↑254.5MB`）全单份。
+- **排除的其它可能**（逐个做实验否掉）：字体缺字形（默认已是 `新宋体`，有字形）、输出码页（chcp 65001 复现不出）、行过长折行（160 汉字 320 格打出来仍干净）、窗口缩放重排（反复缩放仍干净）、脚本内容（用真脚本在新窗口跑干净）。
+- **决定性对照**：同机、同终端、同 `chcp 65001`、同一份 `restore-network.ps1` 背靠背各跑一次 —— `powershell.exe`（5.1）**dup=20 复现**，`pwsh`（7.7.0）**dup=0**。
+  → 根因是 **PowerShell 5.1 的控制台写入路径把全角字符填进两个单元格**，纯显示问题。
+- **改动**：用户选择"只改三个短脚本"（不动看门狗本体）。`恢复网络.cmd` / `停止看门狗.cmd` / `查流量.cmd` 改为
+  `set PSEXE=powershell.exe` → `where pwsh.exe` 命中则换成 `pwsh.exe`。两条分支实测：有 pwsh → `SELECTED=pwsh.exe`；无 → `FALLBACK-ALLOWS=powershell.exe`。
+- **PS 7 兼容性体检**：6 个 `.ps1` 解析全通过；`config.json` 等 5 个 JSON 解析键数一致；P/Invoke `Add-Type`、互斥体、CIM、注册表正常；
+  `traffic.ps1`（完整额度 + 记账输出）、`stop-watchdog.ps1`（6 步全过，代理/`state\` 无副作用）实跑通过。
+- **未切看门狗本体**：`watchdog.ps1` 的 44 KB 内联 C# 在 .NET 9 下编译失败，两处——
+  `-ReferencedAssemblies @('System.dll','System.Core.dll')` 覆盖了默认引用集导致 `CS1069`（`TcpClient` 在 `System.Net.Sockets`）；
+  去掉后 `WebRequest.Create` 的 `SYSLIB0014` 过时告警被当错误。已验证"去掉该参数 + 加 `-IgnoreWarnings`"两边都能编译，但 .NET 9 下的运行时行为（Job Object、端口接管、进程树 kill）没把握，留给用户决定。
+- **观察**：排查期间看门狗在 18:57:32 启动后异常结束（日志无 `[STOP]`，`pids.txt` / `proxy.owned` 已清），之后一直未运行；
+  系统代理保持 `ProxyEnable=1` + 空服务器（直连）。

@@ -112,6 +112,7 @@ So "probe 30 ms but throughput 15 KB/s" means that side is **unusable**: latency
 | 运行中打开 Clash Verge 界面后端口乱了 / ports get confused after opening the Clash Verge GUI while running | 前端又起了一个内核 / the front-end started a second core | 停看门狗 → 关界面 → 再启动 / stop the watchdog → close the GUI → start again |
 | 日志乱码 / garbled log text | 读文件没指定编码 / the file was read without specifying an encoding | `Get-Content xxx.log -Encoding UTF8` |
 | `查流量.cmd` 报 404 / token 过期 / `查流量.cmd` returns 404 or the token expired | 机场 UA 校验、订阅 token 轮换、面板登录过期 / provider user-agent checks, subscription token rotation, expired panel login | 删 `state\quota_sources.json` 后 `traffic.ps1 -Refresh`；Sakura 面板要重新登录 / delete `state\quota_sources.json` then run `traffic.ps1 -Refresh`; the Sakura panel needs a fresh login |
+| 窗口里中文每个字显示两遍（`系系统统`）、全角标点也双份 / every CJK character appears twice (`系系统统`), full-width punctuation too | 这次是 `powershell.exe`（5.1）在跑 / whether `powershell.exe` (5.1) is the one running | 装 PowerShell 7 后启动器会自动改用 `pwsh`，重开窗口即可；文件、日志、功能都不受影响，纯显示问题（见 PITFALLS I1）/ install PowerShell 7 and the launchers switch to `pwsh` on their own — reopen the window; files, logs and behaviour are unaffected, this is display only (see PITFALLS I1) |
 
 **English**
 

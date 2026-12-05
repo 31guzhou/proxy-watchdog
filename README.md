@@ -468,15 +468,14 @@ Notes:
 
 **中文**：改完代码或文档，双击 **`提交推送.cmd`** 即可（或带说明：`提交推送.cmd "fix: 说明"`）。它会依次：
 
-1. 检查 17890 是否在监听（没开就警告，并改为**直连推送**，不会被 scoped git 代理卡住）；
-2. 把 `D:\exper\_session_20261127_watchdog\*.md` 同步到 `docs\session-20261127-watchdog\`（目录不存在就跳过）；
-3. `git add -A`；没有改动就跳过提交；
-4. 用给定说明提交（不传则用 `update: 日期 时间`）；
-5. `git push`；失败时依次重试「强制走中转」→「直连（绕过 scoped 代理）」，全失败才报错。
+1. 检查 17890 是否在监听，只影响重试顺序（开着一开始也照样直连，失败才重试中转）；
+2. `git add -A`；没有改动就跳过提交；
+3. 用给定说明提交（不传则用 `update: 日期 时间`）；
+4. `git push`（直连）→ 失败重试「强制走中转」→ 再失败才报错。
 
 给 agent 用的非交互模式：`cmd /c 提交推送.cmd "msg" -q`（`-q` 表示不暂停，退出码 0/1）。
 
-**English**: after changing code or docs, just double-click **`提交推送.cmd`** (or `提交推送.cmd "message"`). It: checks that 17890 is listening (if not, it warns and switches to a **direct push**, so the scoped git proxy never blocks you) → syncs the session docs snapshot into `docs\session-20261127-watchdog\` (skipped when absent) → `git add -A` → commits (auto message `update: <date> <time>` when omitted) → `git push`, retrying through the relay and then directly. Non-interactive for agents: `cmd /c 提交推送.cmd "msg" -q` (no pause; exit code 0/1).
+**English**: after changing code or docs, just double-click **`提交推送.cmd`** (or `提交推送.cmd "message"`). It: checks whether 17890 is listening, which only decides the retry order (it pushes **direct** first either way, then retries through the relay) → `git add -A` (skipped when the tree is clean) → commits (auto message `update: <date> <time>` when omitted) → `git push` direct, retrying through the relay and only then failing. Non-interactive for agents: `cmd /c 提交推送.cmd "msg" -q` (no pause; exit code 0/1).
 
 ---
 
@@ -679,7 +678,7 @@ Subscriptions usually end their rule list with `RULE-SET,cn,DIRECT` / `GEOIP,CN,
 | `stop-watchdog.ps1` | 停止实现（上面那个 `.cmd` 只是 ASCII 外壳）/ the stop implementation |
 | `恢复网络.cmd` | 强杀或关机后断网时修复系统代理 / fix a broken system proxy after a hard kill |
 | `带代理运行.cmd` | 开一个走看门狗代理的窗口（gh/npm/pip/curl 用）/ window with the watchdog proxy exported |
-| `提交推送.cmd` | 一键：同步文档快照 → 提交 → 推送 / one-click sync docs, commit and push |
+| `提交推送.cmd` | 一键：提交 → 推送（直连优先，失败重试中转）/ one-click commit and push (direct first, then the relay) |
 | `watchdog.ps1` | 主程序（内联 C# + PowerShell，约 3700 行）/ main program |
 | `proxy-guard.ps1` | **异常退出守护**：看门狗被强杀时自动还原系统代理（`CREATE_NO_WINDOW` 创建，**无控制台窗口、不弹窗**；v3.8 起）/ exit guard: restores the system proxy when the watchdog is hard-killed (created with `CREATE_NO_WINDOW` since v3.8, so no window and no pop-ups) |
 | `start-detached.ps1` | **脱离宿主进程树启动**（v3.7）：给自动化/代理环境用，避免宿主重启时连带静默强杀 / start outside the caller's process tree (v3.7); for automation hosts |
@@ -974,8 +973,8 @@ Get-Content 'D:\all\1-vpn\停止看门狗.cmd' -Encoding Byte | Where-Object { $
 powershell -NoProfile -ExecutionPolicy Bypass -File $p -RunSeconds 60
 ```
 
-改完之后的提交 / committing the result：`cmd /c 提交推送.cmd "msg" -q` —— 自动同步会话文档快照 → `git add -A` → 提交 → 推送（先走 17890；失败依次重试"强制中转"→"直连"），`-q` 表示不暂停、用退出码 0/1 汇报。看门狗没开时也能直连推送。
-One command that syncs the session-docs snapshot, commits and pushes; `-q` runs non-interactively and reports via exit code.
+改完之后的提交 / committing the result：`cmd /c 提交推送.cmd "msg" -q` —— `git add -A` → 提交 → 推送（直连优先，失败再重试"强制中转"），`-q` 表示不暂停、用退出码 0/1 汇报。
+Commit and push in one command (`-q` runs non-interactively and reports via exit code): direct push first, then a retry through the relay.
 
 **结构速查 / Structure**（`watchdog.ps1`）：
 - 顶部内联 C#（`$cs = @'...'@` 后 `Add-Type`）：`WdRelay`（HTTP 中转，半关闭）、`WdSocks`（SOCKS5→HTTP CONNECT）、`WdWin`（隐藏窗口）、`WdNet`（API/探测/吞吐/批量延迟）、`WdJob`（作业对象 + 句柄不可继承）、`WdCleanup`（代理接管与还原、Ctrl 处理、优雅关内核）。

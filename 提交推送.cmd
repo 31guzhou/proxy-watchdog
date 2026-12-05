@@ -9,7 +9,7 @@ set "GIT=C:\Program Files\Git\cmd\git.exe"
 if not exist "%GIT%" set "GIT=git"
 
 echo ============================================================
-echo  Commit and push: %~dp0
+echo  Commit and push: Proxy Watchdog
 echo ============================================================
 
 rem ---- 1) relay check -------------------------------------------------

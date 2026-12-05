@@ -42,7 +42,7 @@ echo [INFO] committing ^(message is shown by git below^) ...
 if errorlevel 1 goto fail
 
 :push
-rem ---- 4) push (relay first, direct fallback) -------------------------
+rem ---- 4) push (direct first, relay fallback) -------------------------
 echo [INFO] pushing to origin/main ...
 if defined PROXY_DOWN goto push_direct
 "%GIT%" push

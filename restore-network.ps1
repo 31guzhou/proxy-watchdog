@@ -115,44 +115,14 @@ Say '================ 恢复网络 ================' 'Green'
 $st = Get-ProxyState
 Say ("当前系统代理: ProxyEnable={0}  ProxyServer='{1}'  AutoConfigURL='{2}'" -f $st.Enable, $st.Server, $st.AutoConf)
 
-# ---------- 先按崩溃前备份算出"本来该是什么" ----------
-# 有备份就以备份为准: 备份里 ProxyServer 是空的, 说明你本来就是直连,
-# 不能因为"7897 端口活着"就把代理硬塞给你 —— 这是之前的错。
-function Get-ServerKey {
-    param([string]$Server)
-    if ([string]::IsNullOrEmpty($Server)) { return '' }
-    $p = Get-ServerPort $Server
-    if ($p) { return ('port:{0}' -f $p) }
-    return $Server.Trim().ToLowerInvariant()
+if ($st.Enable -eq 0 -and [string]::IsNullOrEmpty($st.Server)) {
+    Say '系统代理本来就是关闭状态，无需修复。' 'Green'
+    Say ("联网自检: " + $(if (Test-WinInet 'http://www.baidu.com') { '正常' } else { '失败(可能没连网)' }))
+    Say '================ 结束 ================' 'Green'
+    exit 0
 }
 
-$backupFile = Join-Path $Root 'state\sysproxy.backup'
-$haveBackup = Test-Path $backupFile
-$wantEnable = -1
-$wantServer = ''
-if ($haveBackup) {
-    try {
-        $vals = @{}
-        foreach ($line in [System.IO.File]::ReadAllLines($backupFile)) {
-            $p = $line.Split([char]9, 3)
-            if ($p.Length -ge 2) { $vals[$p[0]] = $p }
-        }
-        if ($vals.ContainsKey('ProxyEnable') -and $vals['ProxyEnable'].Length -ge 3) {
-            $tmp = 0
-            if ([int]::TryParse([string]$vals['ProxyEnable'][2], [ref]$tmp)) { $wantEnable = $tmp }
-        }
-        if ($vals.ContainsKey('ProxyServer') -and $vals['ProxyServer'][1] -eq 'SZ' -and $vals['ProxyServer'].Length -ge 3) {
-            $wantServer = ([string]$vals['ProxyServer'][2]).Trim()
-        }
-    } catch { }
-    Say ("崩溃前备份: ProxyEnable={0}  ProxyServer='{1}'" -f $(if ($wantEnable -lt 0) { '?' } else { [string]$wantEnable }), $(if ($wantServer) { $wantServer } else { '(空/直连)' })) 'DarkGray'
-}
-
-$sameAsBackup = ($haveBackup -and $wantEnable -ge 0 -and
-                 ([int]$st.Enable -eq $wantEnable) -and
-                 ((Get-ServerKey $st.Server) -eq (Get-ServerKey $wantServer)))
-
-# 当前代理是不是"指向本地死端口"
+# 判断当前代理是不是"指向本地死端口"
 $dead = $false
 $port = Get-ServerPort $st.Server
 if (Test-Loopback $st.Server) {
@@ -164,14 +134,10 @@ if (Test-Loopback $st.Server) {
     }
 }
 
-# 需要修的情况: 端口是死的; 或者和崩溃前备份对不上(哪怕它现在指着个活端口)
-$needRepair = $dead -or ($haveBackup -and -not $sameAsBackup)
-
-if (-not $needRepair) {
-    if ($st.Enable -eq 0 -and [string]::IsNullOrEmpty($st.Server)) {
-        Say '系统代理本来就是关闭状态，无需修复。' 'Green'
-    } elseif (Test-WinInet 'http://www.baidu.com') {
-        Say '系统代理与崩溃前备份一致，且端口是活的，无需修复。' 'Green'
+if (-not $dead) {
+    $ok = Test-WinInet 'http://www.baidu.com'
+    if ($ok) {
+        Say '系统代理指向的端口是活的，联网正常，无需修复。' 'Green'
     } else {
         Say '系统代理端口活着但联网失败，可能是代理本身/网络问题，不属于本脚本处理范围。' 'Yellow'
     }
@@ -179,26 +145,36 @@ if (-not $needRepair) {
     exit 0
 }
 
-if ($haveBackup -and -not $sameAsBackup -and -not $dead) {
-    Say '当前系统代理和崩溃前备份对不上 -> 按备份还原，不猜端口。' 'Yellow'
-}
-
 $watchdogRunning = Get-WatchdogRunning
 if ($watchdogRunning) {
-    Say '检测到看门狗正在运行，但系统代理需要还原，仍会处理。' 'Yellow'
+    Say '检测到看门狗正在运行，但系统代理指向的端口是死的，仍会修复。' 'Yellow'
 }
 
-# 还原目标: 有备份就精确还原(包括"原本就是直连"), 没备份才去猜哪些代理在跑
-if ($haveBackup -and $wantEnable -ge 0) {
-    $targetEnable = $wantEnable
-    $targetServer = $wantServer
-    if ($wantEnable -eq 1 -and $wantServer) { $reason = "按崩溃前备份还原到 $wantServer" }
-    elseif ($wantEnable -eq 1) { $reason = '按崩溃前备份还原为直连(原本就没填代理服务器)' }
-    else { $reason = '按崩溃前备份还原为直连(原本就关闭代理)' }
-} else {
-    $targetEnable = 0
-    $targetServer = ''
-    $reason = '没有崩溃前备份，关闭系统代理(直连上网)'
+# 选一个可用的还原目标
+$targetEnable = 0
+$targetServer = ''
+$reason = '没有可用的代理，关闭系统代理(直连上网)'
+
+$backupFile = Join-Path $Root 'state\sysproxy.backup'
+if (Test-Path $backupFile) {
+    try {
+        $vals = @{}
+        foreach ($line in [System.IO.File]::ReadAllLines($backupFile)) {
+            $p = $line.Split([char]9, 3)
+            if ($p.Length -ge 2) { $vals[$p[0]] = $p }
+        }
+        if ($vals.ContainsKey('ProxyServer') -and $vals['ProxyServer'][1] -eq 'SZ' -and $vals['ProxyServer'].Length -ge 3) {
+            $bs = [string]$vals['ProxyServer'][2]
+            $bp = Get-ServerPort $bs
+            if ($bs -and $bp -and (Test-Loopback $bs) -and (Test-LocalPort $bp)) {
+                $targetEnable = 1; $targetServer = $bs
+                $reason = "按崩溃前备份还原到 $bs (端口存活)"
+            }
+        }
+    } catch { }
+}
+
+if ($targetEnable -eq 0) {
     $cands = @(
         @{ Port = 12450; Server = 'http://127.0.0.1:12450'; Name = 'SakuraCat' },
         @{ Port = 7897;  Server = 'http://127.0.0.1:7897';  Name = 'Clash Verge' }
@@ -206,7 +182,7 @@ if ($haveBackup -and $wantEnable -ge 0) {
     foreach ($c in $cands) {
         if (Test-LocalPort $c.Port) {
             $targetEnable = 1; $targetServer = $c.Server
-            $reason = "没有备份，发现 $($c.Name) 正在运行(端口 $($c.Port))，接管为系统代理"
+            $reason = "发现 $($c.Name) 正在运行(端口 $($c.Port))，接管为系统代理"
             break
         }
     }

@@ -1,4 +1,4 @@
-# Proxy Watchdog v3.12（Windows）/ mac v0.1 · 代理看门狗
+# Proxy Watchdog v3.11（Windows）/ mac v0.1 · 代理看门狗
 
 > **中文**：一个"自动选最快代理"的看门狗。同时管理 **Clash Verge** 与 **SakuraCat** 两个代理内核，持续测速，谁快走谁；当前侧变慢就自动换节点。一个终端窗口，无托盘、无弹窗、**绝不开机自启**。
 >
@@ -6,7 +6,7 @@
 
 | 项目 / Item | 值 / Value |
 |---|---|
-| 版本 / Version | Windows `watchdog.ps1` v3.12 · macOS `mac/watchdog.py` v0.1 |
+| 版本 / Version | Windows `watchdog.ps1` v3.11 · macOS `mac/watchdog.py` v0.1 |
 | 平台 / Platform | Windows 10 / 11，PowerShell 5.1（系统自带 / built-in） |
 | macOS 版 / macOS port | **✅ 已真机实测（macOS 15.7.4 arm64）** · [`mac/`](mac/)：Python 3 单文件，同一套测速/选边策略，外壳换成 `networksetup`；说明见 [`mac/README.md`](mac/README.md) |
 | Android 版 / Android port | **✅ 真机已跑通安装·自检·测速探针·真实切换（24 h 稳定性未验证）** · [`android/`](android/)：不装 APK、不要 root——现成 mihomo 客户端持有 VPN，`android/watchdog.sh` 用 Clash API 测速并翻选择器（只奶云，无 Sakura 兜底）；说明、日常命令与真机故障记录见 [`android/README.md`](android/README.md) |
@@ -590,8 +590,7 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 | `health.min_ok_ratio` | `0.6` | 至少多少比例站点可用才算好线 / fraction of sites that must work | ✅ |
 | `health.urls` | `gstatic/generate_204`、`baidu.com`、`bing.com` | 体检用的真实站点 / real sites used for the check | ✅ |
 | `tool_proxy.enabled` | `true` | 开着时自动给 git / 环境变量挂中转 / auto-proxy git and env vars while running | ✅ |
-| `tool_proxy.env` | `false` | 是否写用户环境变量 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY`（**默认关**，见下文原因）/ whether to write the user env vars (**off by default**, see below) | ✅ |
-| `tool_proxy.no_proxy` | `127.0.0.1`、`localhost`、`::1`、`.local`、`api.deepseek.com`、`.deepseek.com`、`chat.z.ai`、`z.ai` | 开了 `env` 时写进 `NO_PROXY` 的直连名单 / hosts bypassed when `env` is on | ✅ |
+| `tool_proxy.env` | `true` | 是否写用户环境变量 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY/NO_PROXY` / whether to write the user env vars | ✅ |
 | `tool_proxy.git_hosts` | GitHub 系列域名 / GitHub host list | 要挂代理的 git 域名 / git hosts to point at the relay | ✅ |
 
 ### `speed` — 测速 / measurement
@@ -628,28 +627,24 @@ The status line marks the choice (`用 Clash Verge ★首选` / `用 SakuraCat`)
 
 ### `tool_proxy` — 开看门狗就顺手把 git / 命令行挂上代理 / auto-proxy for git and CLI tools
 
-**中文**：开着看门狗时，它做两件事；退出（含 `-RepairNetwork` / “恢复网络”/“停止看门狗”脚本）时**原样撤掉**，改过什么记在 `state\toolproxy.owned`：
+**中文**：开着看门狗时，它做两件事；退出（含 `-RepairNetwork` / “恢复网络”脚本）时**原样撤掉**，改过什么记在 `state\toolproxy.owned`：
 
-1. **git 全链路**（默认开）：给 `git_hosts` 里每个域名写 `git config --global http.https://<域名>/.proxy http://127.0.0.1:17890`。这样 `clone / fetch / pull / push / submodule` 都走中转。git **不读**系统代理，也不读 `HTTPS_PROXY`，只认这份配置 —— 所以以前"开着看门狗 clone 还是很慢"，多半就是根本没走代理。这条是按域名生效的，不会碰任何别的程序，**安全**。
-2. **命令行工具**（默认**关**，`env: true` 才开）：写用户环境变量 `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY` 和 `NO_PROXY`。pip / npm / curl / wget / yt-dlp 这类工具认这套。
-
-> ⚠️ **为什么 `env` 默认是关的**：这三个变量是**全局**的。Electron / Node 程序（比如 DeepSeek Harness）也会读，看门狗一停，中转口 17890 没了，它们所有请求就 `Connection error`；就算看门狗开着，`api.deepseek.com` 没进 `NO_PROXY` 也会被甩到国外节点，直接 `transport failed`。所以默认只做"按域名生效的 git"，不碰全局环境。真要开，务必先确认 `no_proxy` 把 DeepSeek 一类国内服务排掉。
+1. **git 全链路**：给 `git_hosts` 里每个域名写 `git config --global http.https://<域名>/.proxy http://127.0.0.1:17890`。这样 `clone / fetch / pull / push / submodule` 都走中转。git **不读**系统代理，也不读 `HTTPS_PROXY`，只认这份配置 —— 所以以前"开着看门狗 clone 还是很慢"，多半就是根本没走代理。
+2. **命令行工具**：写用户环境变量 `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY = http://127.0.0.1:17890`、`NO_PROXY = 127.0.0.1,localhost,::1`。pip / npm / curl / wget / yt-dlp / huggingface-cli 这类工具认这套。
 
 **不覆盖 / 注意**：
 
-- 环境变量只对**之后新启动**的进程生效。已经开着的终端、IDE、下载器要**重开**才吃到；关掉 `env` 也是同理，**老进程还留着旧值**，得重开。
+- 环境变量只对**之后新启动**的进程生效。已经开着的终端、IDE、下载器要**重开**才吃到。
 - `git@github.com:` 这种 **SSH 遥控**不走中转（22 端口；中转只做 HTTP CONNECT 和 SOCKS5）。要借力就把远端改成 `https://`。
 - **WinHTTP 栈**（`netsh winhttp`，部分系统更新/服务用）不动：它需要管理员，本脚本刻意不碰。
 - 想加别的 git 域名（GitLab / Bitbucket）就往 `git_hosts` 里加一行，改完下一轮生效。
 
-**English**: While the watchdog runs it does two things and **undoes both on exit** (also from `-RepairNetwork`, the restore-network and stop-watchdog scripts); what it changed is tracked in `state\toolproxy.owned`:
+**English**: While the watchdog runs it does two things and **undoes both on exit** (also from `-RepairNetwork` / the restore-network script); what it changed is tracked in `state\toolproxy.owned`:
 
-1. **Git, end to end** (on by default): writes `git config --global http.https://<host>/.proxy http://127.0.0.1:17890` for each entry in `git_hosts`, so `clone / fetch / pull / push / submodule` all go through the relay. Git ignores both the system proxy and `HTTPS_PROXY` — it only honours this config, which is why "the watchdog is running but the clone is still slow" usually means the traffic was never proxied at all. This is scoped per host, so it cannot affect any other program.
-2. **CLI tools** (**off by default**, only with `env: true`): writes the user env vars `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY` plus `NO_PROXY`, which pip / npm / curl / wget / yt-dlp honour.
+1. **Git, end to end**: writes `git config --global http.https://<host>/.proxy http://127.0.0.1:17890` for each entry in `git_hosts`, so `clone / fetch / pull / push / submodule` all go through the relay. Git ignores both the system proxy and `HTTPS_PROXY` — it only honours this config, which is why "the watchdog is running but the clone is still slow" usually means the traffic was never proxied at all.
+2. **CLI tools**: writes the user env vars `HTTP_PROXY / HTTPS_PROXY / ALL_PROXY = http://127.0.0.1:17890` and `NO_PROXY = 127.0.0.1,localhost,::1`, which pip / npm / curl / wget / yt-dlp / huggingface-cli honour.
 
-> ⚠️ **Why `env` is off by default**: those three variables are **global**. Electron / Node apps (DeepSeek Harness among them) read them too, so the moment the watchdog stops, the relay port 17890 is gone and all their requests fail with `Connection error`; and even while it runs, `api.deepseek.com` gets pushed to an overseas node unless it is in `NO_PROXY`, which shows up as `transport failed`. Hence the default only does the per-host git config and never touches global env. If you turn it on, make sure `no_proxy` excludes the domestic services you depend on.
-
-**Not covered**: env vars only reach **newly started** processes (reopen the terminal, IDE or downloader) — and the same applies when you turn `env` off, old processes keep their stale copy; `git@github.com:` **SSH remotes** bypass the relay (port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the **WinHTTP** stack (`netsh winhttp`) is deliberately untouched because it needs admin. To cover more git hosts, add them to `git_hosts`.
+**Not covered**: env vars only reach **newly started** processes (reopen the terminal, IDE or downloader); `git@github.com:` **SSH remotes** bypass the relay (port 22 — the relay only speaks HTTP CONNECT and SOCKS5); the **WinHTTP** stack (`netsh winhttp`) is deliberately untouched because it needs admin. To cover more git hosts, add them to `git_hosts`.
 
 ### `clash` / `sakura` — 环境路径 / environment
 
@@ -1217,7 +1212,6 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
-| v3.12 | **修正 v3.11 的坑**：`tool_proxy.env` 默认改回 `false`（全局环境变量会把 DeepSeek Harness 这类 Electron/Node 程序拖下水），新增 `no_proxy` 直连名单；`恢复网络`/`停止看门狗` 先按崩溃前备份精确还原（备份里没填服务器 = 直连，不再被 7897 顶替）；主循环每 300 s 复查一次工具链代理 / **fixes the v3.11 fallout**: `tool_proxy.env` is off by default again (global env vars drag Electron/Node apps like DeepSeek Harness down), adds a `no_proxy` bypass list; `restore-network` and `stop-watchdog` now restore exactly what the pre-crash backup said (an empty server means direct — no more being replaced by 7897); the main loop re-checks the toolchain proxy every 300 s |
 | v3.11 | 工具链代理：开着看门狗就自动给 git（`http.<url>.proxy`）和 `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` 环境变量挂上中转，退出时原样撤掉（所有权记在 `state\toolproxy.owned`）；`-RepairNetwork` 与“恢复网络”脚本一并还原 / toolchain proxy: while the watchdog runs it points git (`http.<url>.proxy`) and the `HTTP_PROXY/HTTPS_PROXY/ALL_PROXY` env vars at the relay and removes them again on exit (ownership tracked in `state\toolproxy.owned`); `-RepairNetwork` and the restore-network script undo them too |
 | v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧；文档拆成 README / QUICKSTART / TROUBLESHOOTING / PITFALLS 并全部中英双语 / real fix for the Sakura side returning 502 (expired node domains → `sub_url` refresh), rule mode, the probe now gates the throughput sample, health tracked per side; docs split into README / QUICKSTART / TROUBLESHOOTING / PITFALLS, all bilingual |
 | v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`）/ first attempt on the Sakura side (DNS resolver) plus portability (`config.local.json` overlay, auto-detection, `-Setup`) |
@@ -1239,4 +1233,4 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 ---
 
-*文档版本 / Doc version: 2026-12-05 · 程序 / Program: `watchdog.ps1` v3.12 · `mac/watchdog.py` v0.1 · 全部文档中英双语 / all docs are bilingual*
+*文档版本 / Doc version: 2026-12-05 · 程序 / Program: `watchdog.ps1` v3.11 · `mac/watchdog.py` v0.1 · 全部文档中英双语 / all docs are bilingual*

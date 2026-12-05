@@ -83,17 +83,7 @@
             },
     "tool_proxy":  {
                        "enabled":  true,
-                       "env":  false,
-                       "no_proxy":  [
-                                        "127.0.0.1",
-                                        "localhost",
-                                        "::1",
-                                        ".local",
-                                        "api.deepseek.com",
-                                        ".deepseek.com",
-                                        "chat.z.ai",
-                                        "z.ai"
-                                    ],
+                       "env":  true,
                        "git_hosts":  [
                                          "github.com",
                                          "api.github.com",

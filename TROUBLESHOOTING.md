@@ -5,7 +5,7 @@
 遇到问题按这个顺序走：**跑没跑 → 代理指着谁 → 哪一侧不通 → 为什么不通**。
 能自己定位的就不用重启，下面每条都给了「先查什么」和「怎么办」。
 
-> 本手册对应 `watchdog.ps1` v3.12。配置、路径、版本号变了，以 `README.md` 为准。
+> 本手册对应 `watchdog.ps1` v3.11。配置、路径、版本号变了，以 `README.md` 为准。
 > 想知道"为什么这样设计、这个坑当初怎么发现的" → 看 [PITFALLS.md](PITFALLS.md)（踩坑与适配记录）。
 
 **English**
@@ -13,7 +13,7 @@
 Work through the layers in this order: **is it running → what the proxy points at → which side is unreachable → why**.
 Anything localized this way needs no restart; every item below states both "what to check first" and "what to do".
 
-> This manual matches `watchdog.ps1` v3.12. When config, paths or version numbers change, `README.md` wins.
+> This manual matches `watchdog.ps1` v3.11. When config, paths or version numbers change, `README.md` wins.
 > For "why it is designed this way, and how the pitfall was first found" → see [PITFALLS.md](PITFALLS.md) (pitfalls and adaptation log).
 
 ---
@@ -109,7 +109,6 @@ So "probe 30 ms but throughput 15 KB/s" means that side is **unusable**: latency
 | 关窗/强杀后还有 `verge-mihomo` / `core.exe` / `verge-mihomo` / `core.exe` still around after closing or a hard kill | 旧版孤儿进程 / old-version orphan processes | v3.2 起在 Job Object 里会跟着死；残留用 `停止看门狗.cmd` / since v3.2 both live in a Job Object and die with the watchdog; clean leftovers with `停止看门狗.cmd` |
 | 日志「检测到另一个看门狗实例正在运行」 / log says 「检测到另一个看门狗实例正在运行」 | 单实例互斥体 / single-instance mutex | 正常；要重启先停 / normal; stop it before restarting |
 | 系统代理老被改回去 / the system proxy keeps being rewritten | 别的客户端（Clash Verge GUI、VPN）在抢 / another client (Clash Verge GUI, VPN) competes for it | 关掉那个软件的"系统代理"开关 / turn off that program's "system proxy" switch |
-| **关掉看门狗后，DeepSeek Harness / 其它 Electron·Node 程序报 `Connection error`**，开着才正常 / after stopping the watchdog, DeepSeek Harness or other Electron/Node apps fail with `Connection error` and only work while it runs | 用户环境变量 `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` 是否还指着 17890（v3.11 的坑）/ whether the user env vars still point at 17890 (the v3.11 pit) | v3.12 起 `tool_proxy.env` 默认关；已有残留跑 `停止看门狗.cmd` 或 `恢复网络.cmd` 清掉，然后**重开**那个程序 / since v3.12 `tool_proxy.env` is off by default; clear leftovers with `停止看门狗.cmd` or `恢复网络.cmd`, then **reopen** the app |
 | 运行中打开 Clash Verge 界面后端口乱了 / ports get confused after opening the Clash Verge GUI while running | 前端又起了一个内核 / the front-end started a second core | 停看门狗 → 关界面 → 再启动 / stop the watchdog → close the GUI → start again |
 | 日志乱码 / garbled log text | 读文件没指定编码 / the file was read without specifying an encoding | `Get-Content xxx.log -Encoding UTF8` |
 | `查流量.cmd` 报 404 / token 过期 / `查流量.cmd` returns 404 or the token expired | 机场 UA 校验、订阅 token 轮换、面板登录过期 / provider user-agent checks, subscription token rotation, expired panel login | 删 `state\quota_sources.json` 后 `traffic.ps1 -Refresh`；Sakura 面板要重新登录 / delete `state\quota_sources.json` then run `traffic.ps1 -Refresh`; the Sakura panel needs a fresh login |

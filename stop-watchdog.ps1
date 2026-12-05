@@ -1,4 +1,4 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
     停止看门狗 / Stop Proxy Watchdog
     ------------------------------------------------------------
@@ -234,10 +234,9 @@ try { if ($cfg.socks_port) { $SocksPort = [int]$cfg.socks_port } } catch { }
 $ownPorts = @($RelayPort, $SocksPort)
 
 Say ''
-Say '==================================================' 'Green'
+Say '================================================' 'Green'
 Say '  停止看门狗 / Stop Proxy Watchdog' 'Green'
-Say ('  目录: {0}' -f $Root) 'DarkGray'
-Say '==================================================' 'Green'
+Say '================================================' 'Green'
 
 # 1) 是否在运行
 Say-Step 1 $total '检查看门狗是否在运行...'

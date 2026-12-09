@@ -2347,8 +2347,11 @@ function Build-ClashCoreConfig {
         if ($t -match '(?m)^log-level:') { $t = [regex]::Replace($t, '(?m)^log-level:.*$', 'log-level: info') }
 
         # 强制关闭 TUN: 内核模式没有管理员权限, 且系统代理已由看门狗接管
-        if ([regex]::IsMatch($t, '(?ms)^tun:\s*\r?\n(?:[ \t]+.*\r?\n?)+')) {
-            $t = [regex]::Replace($t, '(?ms)^tun:\s*\r?\n(?:[ \t]+.*\r?\n?)+', "tun:`r`n  enable: false`r`n")
+        # 逐行匹配, 严禁 (?s)/dotall: 开启后 ".*" 会跨行吞掉 tun 之后的
+        # proxies / proxy-groups / rules, 生成的内核配置只剩配置头, 结果全部走 DIRECT.
+        $tunPat = '(?m)^tun:[ \t]*\r?\n(?:[ \t]+\S[^\r\n]*(?:\r?\n|$))*'
+        if ([regex]::IsMatch($t, $tunPat)) {
+            $t = [regex]::Replace($t, $tunPat, "tun:`r`n  enable: false`r`n")
         } else {
             $t = "tun:`r`n  enable: false`r`n" + $t
         }

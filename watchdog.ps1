@@ -3249,6 +3249,10 @@ function Assert-SysProxy {
 function Update-Health {
     param([string]$Sk)
     $s = $script:Sides[$Sk]
+    # 该侧被禁用(本机没装这个客户端)时直接跳过: 否则每轮都会判定"进程已消失",
+    # 每 10 秒刷一次重启告警, 并反复空转调用 Start-Side (Start-Side 里虽有 Enabled
+    # 判断会立刻返回, 但日志和计数已经污染了)。
+    if (-not $s -or -not $s.Enabled) { return }
     $now = Get-Date
     $proc = Get-SideProc $Sk
     if (-not $proc) {
@@ -3677,15 +3681,26 @@ try {
             }
             $geoText = if ($script:GeoShow) { Get-SideExitText $active } else { '' }
             $sep = if ($script:GeoShow) { ' | ' } else { '' }
+            # 备用侧被禁用(本机只装了一个客户端)时, 状态行不再输出它的空数据,
+            # 免得每 10 秒都显示 "Sakura=--" / "S=--/3" 这种没有意义的字段。
+            $sakOn = [bool]$script:Sides['sakura'].Enabled
+            $probeThrText = if ($sakOn) {
+                ('探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s' -f `
+                    (Format-Ms $pr.Clash), (Format-Ms $pr.Sakura), (Format-Kbs $script:ThrClash), (Format-Kbs $script:ThrSakura))
+            } else {
+                ('探测 {0} | 吞吐 {1}KB/s' -f (Format-Ms $pr.Clash), (Format-Kbs $script:ThrClash))
+            }
             $healthText = if ($script:HealthEnabled) {
-                ('连通 C={0}/{1} S={2}/{3}' -f (Format-Health $script:HealthClash), $script:HealthTotal, `
-                    (Format-Health $script:HealthSakura), $script:HealthTotal)
+                if ($sakOn) {
+                    ('连通 C={0}/{1} S={2}/{3}' -f (Format-Health $script:HealthClash), $script:HealthTotal, `
+                        (Format-Health $script:HealthSakura), $script:HealthTotal)
+                } else {
+                    ('连通 {0}/{1}' -f (Format-Health $script:HealthClash), $script:HealthTotal)
+                }
             } else { '' }
             $healthSep = if ($healthText) { ' | ' } else { '' }
-            $statusLine = ("探测 Clash={0}/Sakura={1} | 吞吐 Clash={2}/Sakura={3}KB/s | 用 {4}:{5} | 中转:{6}/{7} | 节点 {8} | 连接 {9} | 首选 {10}{11}{12}{13}{14}" -f `
-                (Format-Ms $pr.Clash), (Format-Ms $pr.Sakura), `
-                (Format-Kbs $script:ThrClash), (Format-Kbs $script:ThrSakura), `
-                $actName, $script:Sides[$active].ProxyPort, `
+            $statusLine = ("{0} | 用 {1}:{2} | 中转:{3}/{4} | 节点 {5} | 连接 {6} | 首选 {7}{8}{9}{10}{11}" -f `
+                $probeThrText, $actName, $script:Sides[$active].ProxyPort, `
                 $script:RelayPort, $script:SocksPort, $nodeInfo, [WdRelay]::LiveCount, $prefName, `
                 $sep, $geoText, $healthSep, $healthText)
             Write-Status ($statusLine + ' | ' + (Get-TrafficBrief))

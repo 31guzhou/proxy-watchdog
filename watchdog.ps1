@@ -1980,6 +1980,18 @@ function Parse-Probe {
     return -1.0
 }
 
+function Format-SpeedWhy {
+    # 把 WdNet::Speed 的原始返回串变成一句可行动的话(超时/403/字节太少/数值)
+    param([string]$Raw)
+    if ([string]::IsNullOrEmpty($Raw)) { return '该侧已跳过' }
+    if ($Raw.StartsWith('OK|')) {
+        $f = $Raw -split '\|', 5
+        if ($f.Length -ge 5) { return ('HTTP{0}, {1}B/{2}ms = {3}KB/s' -f $f[1], $f[2], $f[3], $f[4]) }
+    }
+    if ($Raw -match '^FAIL\|TOOFEW\((\d+)\)$') { return ('只下到 {0}B 就断了(门槛 8KB)' -f $Matches[1]) }
+    return $Raw
+}
+
 function Split-Pair {
     param([string]$Raw)
     $iA = $Raw.IndexOf('[A]'); $iB = $Raw.IndexOf('[B]')
@@ -2806,15 +2818,16 @@ function Measure-Throughput {
         $to = [int]$script:Cfg.speed.timeout_ms
         $c = [double]$script:ThrClash
         $k = [double]$script:ThrSakura
-        if (-not $skipClash) { $c = Parse-Speed ([WdNet]::Speed([int]$script:Sides.clash.ProxyPort, $url, $mx, $to)) }
-        if (-not $skipSak)   { $k = Parse-Speed ([WdNet]::Speed([int]$script:Sides.sakura.ProxyPort, $url, $mx, $to)) }
+        $cRaw = ''; $kRaw = ''
+        if (-not $skipClash) { $cRaw = [WdNet]::Speed([int]$script:Sides.clash.ProxyPort, $url, $mx, $to); $c = Parse-Speed $cRaw }
+        if (-not $skipSak)   { $kRaw = [WdNet]::Speed([int]$script:Sides.sakura.ProxyPort, $url, $mx, $to); $k = Parse-Speed $kRaw }
         Write-Log ('测速跳过 {0} (探测不通, 省流量)' -f $(if ($skipClash) { 'Clash' } else { 'Sakura' })) 'INFO'
-        return @{ Clash = $c; Sakura = $k }
+        return @{ Clash = $c; Sakura = $k; WhyC = $cRaw; WhyS = $kRaw }
     }
     $r = [WdNet]::SpeedSeq($script:Sides.clash.ProxyPort, $script:Sides.sakura.ProxyPort, `
         (Get-TestUrl), [long]$script:Cfg.speed.max_bytes, [int]$script:Cfg.speed.timeout_ms, $script:SwapOrder)
     $p = Split-Pair $r
-    return @{ Clash = (Parse-Speed $p.A); Sakura = (Parse-Speed $p.B) }
+    return @{ Clash = (Parse-Speed $p.A); Sakura = (Parse-Speed $p.B); WhyC = $p.A; WhyS = $p.B }
 }
 
 function Measure-HealthSide {
@@ -3421,15 +3434,16 @@ try {
     # 6) 首轮吞吐测量(顺序)
     $thr = Measure-Throughput
     if ([Math]::Max($thr.Clash, $thr.Sakura) -lt $script:MinK -and $script:TestUrls.Count -gt 1) {
+        Write-Log ("吞吐测量失败(Clash: {0} | Sakura: {1})，换测速源: {2}" -f `
+            (Format-SpeedWhy $thr.WhyC), (Format-SpeedWhy $thr.WhyS), (Get-TestUrl)) 'WARN'
         $script:TestUrlIdx = ($script:TestUrlIdx + 1) % $script:TestUrls.Count
-        Write-Log "吞吐测量失败，换测速源: $(Get-TestUrl)" 'WARN'
         $thr = Measure-Throughput
     }
     $script:ThrClash = $thr.Clash; $script:ThrSakura = $thr.Sakura
     $bestK = [Math]::Max($thr.Clash, $thr.Sakura)
     if ($bestK -lt $script:MinK) {
-        throw ("两个代理首轮测速均不达标(Clash={0}KB/s, Sakura={1}KB/s)，退出且不接管系统代理" -f `
-            (Format-Kbs $thr.Clash), (Format-Kbs $thr.Sakura))
+        throw ("两个代理首轮测速均不达标(Clash={0}KB/s [{1}], Sakura={2}KB/s [{3}])，退出且不接管系统代理" -f `
+            (Format-Kbs $thr.Clash), (Format-SpeedWhy $thr.WhyC), (Format-Kbs $thr.Sakura), (Format-SpeedWhy $thr.WhyS))
     }
     # 初始选边: 偏好侧(奶云/Clash)优先, 除非另一侧明显更快或偏好侧不可用
     $pSide = $script:PreferSide
@@ -3638,7 +3652,8 @@ try {
                     (($now - $script:LastUrlRotate).TotalSeconds -ge 30)) {
                     $script:TestUrlIdx = ($script:TestUrlIdx + 1) % $script:TestUrls.Count
                     $script:LastUrlRotate = Get-Date
-                    Write-Log "吞吐测量失败，轮换测速源: $(Get-TestUrl)" 'WARN'
+                    Write-Log ("吞吐测量失败(Clash: {0} | Sakura: {1})，轮换测速源: {2}" -f `
+                        (Format-SpeedWhy $thr.WhyC), (Format-SpeedWhy $thr.WhyS), (Get-TestUrl)) 'WARN'
                 }
                 $script:ThrClash = $thr.Clash; $script:ThrSakura = $thr.Sakura
                 Add-ThrHistory $script:Sides.clash $thr.Clash

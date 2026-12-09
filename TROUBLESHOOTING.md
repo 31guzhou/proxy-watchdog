@@ -111,6 +111,7 @@ So "probe 30 ms but throughput 15 KB/s" means that side is **unusable**: latency
 | 两侧吞吐都好看，浏览器大量站点打不开 / both sides show good throughput, many sites fail to open | `连通 C=x/3` | 半死线路，看门狗会自己切；持续不改看第 4 节 / half-dead line; the watchdog switches by itself; if it persists see section 4 |
 | `今日 C … / S …` 一直 0 / `今日 C … / S …` stays 0 | 只有经中转的字节才记账 / only bytes through the relay are counted | 正常，直连不算 / normal; direct connections are not counted |
 | 启动就退出，日志「中转口 17890 已被占用」 / exits right after start, log says 「中转口 17890 已被占用」 | 日志里"检查是否上次残留"那段 / the "检查是否上次残留" block in the log | 残留会自动清；仍失败见第 6 节 / leftovers are cleared automatically; if it still fails see section 6 |
+| 启动就退出，日志「两个代理首轮测速均不达标」 / exits right after start, log says 「两个代理首轮测速均不达标」 | 方括号里的失败类型；生成配置有没有被吞；有没有别的 VPN 抢 DNS / the bracketed failure type, whether the generated config lost its nodes, whether another VPN hijacked DNS | 见 3.7 的排查顺序 / follow the order in 3.7 |
 | 双击 `停止看门狗.cmd` 一闪而过 / double-clicking `停止看门狗.cmd` flashes and closes | 旧版行为 / old-version behaviour | v3.2 起会打印 6 步并停住；看退出码 0=干净 / since v3.2 it prints 6 steps and pauses; exit code 0 = clean |
 | 关窗/强杀后还有 `verge-mihomo` / `core.exe` / `verge-mihomo` / `core.exe` still around after closing or a hard kill | 旧版孤儿进程 / old-version orphan processes | v3.2 起在 Job Object 里会跟着死；残留用 `停止看门狗.cmd` / since v3.2 both live in a Job Object and die with the watchdog; clean leftovers with `停止看门狗.cmd` |
 | 日志「检测到另一个看门狗实例正在运行」 / log says 「检测到另一个看门狗实例正在运行」 | 单实例互斥体 / single-instance mutex | 正常；要重启先停 / normal; stop it before restarting |
@@ -245,6 +246,54 @@ If the log shows `Sakura 运行模式设置失败`: controller port 12440 is clo
 Probe 30–70 ms, health 3/3, throughput only a dozen KB/s — **low node latency with saturated egress**, common on oversold plans. The watchdog judges the side unusable at `min_kbs=20` and never makes it the primary one; it still covers for a dead Clash (pages open, only slowly).
 
 To make it more "usable": lower `speed.min_kbs` in `config.json` (for example 10). That accepts 10 KB/s as the primary side — use with care.
+
+### 3.7 启动就退出：首轮测速不达标 / Exits right after start: the first throughput sample fails
+
+**中文**
+
+日志结尾长这样，看门狗保护性退出、**不接管系统代理**（这是对的，但它曾经不告诉你为什么）：
+
+```
+[ERROR] 致命错误: 两个代理首轮测速均不达标(Clash=--KB/s [FAIL|TimeoutException], Sakura=--KB/s [FAIL|WebException])，退出且不接管系统代理
+```
+
+方括号里自 2026-12-09 起就是 `WdNet::Speed` 的原始失败类型，先按它分流：
+
+| 方括号内容 | 含义 | 下一步 |
+|---|---|---|
+| `FAIL|HTTP403` / `HTTP404` | 测速源有响应但拒绝/没有该文件 | 换 `speed.urls` 里的地址 |
+| `FAIL|TimeoutException` / `FAIL|WebException` | 连不上、握手失败 | 往下走第 2、4 步（节点或 DNS） |
+| `只下到 1234B 就断了(门槛 8KB)`（原 `FAIL|TOOFEW`） | 连上了但几乎没流量 | 节点半死或出口被限速 |
+| `HTTP200, 195000B/8200ms = 23.2KB/s` | 测出来了、但低于 `min_kbs` | 线路本身慢，不是故障 |
+
+确定不是"纯粹慢"之后，按这个顺序查（**先怀疑配置生成，最后才怀疑网络**）：
+
+1. **看生成的内核配置有没有被吞**：
+   ```
+   Get-Content 'D:\all\1-vpn\state\clash_core.yaml' | Measure-Object -Line
+   Select-String 'D:\all\1-vpn\state\clash_core.yaml' -Pattern '^proxies:|^proxy-groups:|^rules:'
+   ```
+   源订阅几百行而生成结果只有几十行、缺 `proxies:` → 配置生成出了问题（v3.10 之前 `tun:` 段正则开启 dotall 就会这样，现已修）。内核"看起来在跑、端口都在听"最容易骗人。
+2. **看内核日志里流量到底走没走代理**：`logs\core_clash.out.log` 里搜 `match` 与 `using`；全是 `dial DIRECT` 就是没匹配到规则。
+3. **区分"节点连不上"和"节点慢"**：同一份日志里搜 `connect error` / `i/o timeout`。成片出现就是节点服务器地址失效（订阅过期、机场换域名），去 Clash Verge 里更新订阅。
+4. **本机有没有别的 VPN 在抢 DNS**（实测 2026-12-09 踩到）：
+   ```
+   Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object ServerAddresses
+   Resolve-DnsName github.com -Type A -DnsOnly
+   ```
+   如果域名一律解析成 `198.18.0.x` 这类地址，说明有个 fake-ip 型客户端接管了系统 DNS（例如第三方 VPN 建的虚拟网卡）。内核去解析自己的 DoH 服务器域名时拿到假地址，于是 `dns resolve failed` → 全部 dial 失败 → 首轮测速必然 0。**这时候看门狗怎么重启都没用**，要么关掉那个客户端，要么别让它们同时运行。
+5. **别用本机 `curl` 判断**：本机可能正挂着别的代理或沙箱代理，`curl` 拿到的出口 IP 会骗人。要用内核自己的接口：
+   ```
+   GET http://127.0.0.1:9097/proxies/<组名>/delay?url=https://www.gstatic.com/generate_204&timeout=8000
+   ```
+
+只有以上都正常，才去调 `speed.timeout_ms`（冷启动时内核还在下 `rule-providers`，7 秒确实偏紧）。
+
+**English**
+
+Since 2026-12-09 the error line carries the raw `WdNet::Speed` failure type in brackets. Read that first: `FAIL|HTTP403`, `FAIL|TimeoutException` / `WebException`, `只下到 NB 就断了` (formerly `FAIL|TOOFEW`), or a real `HTTP200, NByT/ms = K KB/s` that is simply below `min_kbs`.
+
+Then check, in this order — **suspect the generated config before the network**: (1) whether `state\clash_core.yaml` still has `proxies:` / `proxy-groups:` / `rules:` and roughly the source line count; (2) whether `logs\core_clash.out.log` shows `dial DIRECT` instead of matching a proxy group; (3) whether that log is full of `connect error` / `i/o timeout` (expired node addresses — refresh the subscription); (4) whether **another VPN client has hijacked DNS** so every name resolves to `198.18.0.x`, which makes the core's own DoH lookups fail and the first sample certainly 0; (5) never trust a local `curl` for the exit IP — ask the core's API instead. Only after all that, consider `speed.timeout_ms`.
 
 ---
 

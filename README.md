@@ -756,6 +756,11 @@ Get-Content 'D:\all\1-vpn\logs\watchdog_20261127.log' -Encoding UTF8 -Tail 30
 状态行每约 **10 秒**刷一次（实测平均 10.2 s，最大 19 s）。
 The status line refreshes about every **10 s** (measured average 10.2 s, max 19 s).
 
+> **单侧运行**（本机只装了一个客户端，另一侧 `enabled: false`）时，状态行不再输出那一侧的空字段：
+> `探测 173ms | 吞吐 424KB/s | … | 连通 3/3`。两侧都启用时与上面的格式完全一致。
+> With **one side disabled**, the fields of that side are dropped: `探测 173ms | 吞吐 424KB/s | … | 连通 3/3`;
+> with both sides enabled the format is exactly as shown above.
+
 ---
 
 ## 11. 资源与流量开销 / Cost

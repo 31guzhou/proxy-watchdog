@@ -79,6 +79,12 @@ The three commands above check liveness, where the system proxy points, and whet
 | `今日 C/S` / today's C/S | 本机经中转搬运的字节数 / bytes carried through the relay on this machine | 不是机场账号总额，别拿它对额度 / not the provider's account total; do not compare it against the quota |
 
 判断优先级（代码里的顺序）：**吞吐 ≥ `min_kbs` 为主判据 → 真实连通性可以一票否决 → 探测只在"吞吐没测出来"时顶替**。
+
+> **单侧运行**（`sakura.enabled: false`，本机只装了 Clash Verge）时，Sakura 那半边的字段不会输出，
+> 状态行长这样：`探测 486ms | 吞吐 144KB/s | 用 Clash Verge ★首选:7897 | … | 连通 3/3`。
+> 所以看到"没有 Sakura 字段"是**正常**的，不代表备用侧掉线。两侧都启用时格式不变。
+> With **one side disabled** the Sakura fields are omitted (`探测 486ms | 吞吐 144KB/s | … | 连通 3/3`);
+> a missing Sakura field is therefore normal, not a dead backup side.
 所以「探测 30ms 但吞吐 15KB/s」= 这一侧**不可用**：延迟只证明握手快，15KB/s 说明节点出口被挤爆。
 
 **English**

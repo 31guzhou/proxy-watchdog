@@ -1487,6 +1487,42 @@ function Invoke-WdSetup {
         Write-Host ("  {0}{1,-12} 内核: {2}" -f $mark, [string]$o.name, $coreTxt)
         Write-Host ("       {0,-12} 前端: {1}" -f '', $appTxt)
     }
+    # 订阅身份: "选错订阅 / 订阅快到期" 是极高频故障源, 在向导里直接说清楚.
+    # 只读 name / extra(upload,download,total,expire); 绝不打印 url(含订阅 token).
+    try {
+        $av = Split-Path -Parent ([string]$script:Cfg.clash.clash_yaml)
+        $py = Join-Path $av 'profiles.yaml'
+        if (Test-Path $py) {
+            $pt = [System.IO.File]::ReadAllText($py)
+            if ($pt -match '(?m)^current:\s*(\S+)') {
+                $puid = $Matches[1].Trim()
+                $bm = [regex]::Match($pt, '(?ms)^- uid:\s*' + [regex]::Escape($puid) + '\s*\r?\n(.*?)(?=^- uid:|\Z)')
+                if ($bm.Success) {
+                    $blk = $bm.Groups[1].Value
+                    $pname = $puid
+                    if ($blk -match '(?m)^\s{2}name:\s*(.+)$') { $pname = $Matches[1].Trim() }
+                    $info = @("       Clash Verge 当前订阅: $pname")
+                    if ($blk -match '(?ms)^\s{2}extra:\s*\r?\n((?:\s{4}\w+:.*\r?\n)+)') {
+                        $ex = $Matches[1]
+                        $gu = 0.0; $gd = 0.0; $gt = 0.0; $ge = 0L
+                        if ($ex -match '(?m)^\s*upload:\s*(\d+)')   { $gu = [double]$Matches[1] }
+                        if ($ex -match '(?m)^\s*download:\s*(\d+)') { $gd = [double]$Matches[1] }
+                        if ($ex -match '(?m)^\s*total:\s*(\d+)')    { $gt = [double]$Matches[1] }
+                        if ($ex -match '(?m)^\s*expire:\s*(\d+)')   { $ge = [long]$Matches[1] }
+                        if ($gt -gt 0) {
+                            $info += ("       流量: {0:N2} GB / {1:N2} GB（已用 {2:N1}%）" -f (($gu + $gd) / 1GB), ($gt / 1GB), (100 * ($gu + $gd) / $gt))
+                        }
+                        if ($ge -gt 0) {
+                            $dt = [datetimeoffset]::FromUnixTimeSeconds($ge).LocalDateTime
+                            $info += ("       到期: {0:yyyy-MM-dd}（还剩 {1} 天）" -f $dt, [int]($dt - (Get-Date)).TotalDays)
+                        }
+                    }
+                    foreach ($ln in $info) { Write-Host $ln -ForegroundColor Gray }
+                }
+            }
+        }
+    } catch { }
+
     Write-Host ''
     foreach ($pv in @(@('HTTP 中转', [int]$script:Cfg.relay_port), @('SOCKS 中转', [int]$script:Cfg.socks_port))) {
         $free = Test-PortFree $pv[1]
@@ -2346,6 +2382,7 @@ function Build-ClashCoreConfig {
     if (-not $prof) { Write-Log 'Clash 订阅文件未找到，无法生成内核配置' 'ERROR'; return $false }
     try {
         $t = [System.IO.File]::ReadAllText($prof)
+        $srcLines = ([regex]::Matches($t, "\n")).Count + 1
         $s = $script:Sides.clash
         if ($t -match '(?m)^mixed-port:') { $t = [regex]::Replace($t, '(?m)^mixed-port:.*$', "mixed-port: $($s.ProxyPort)") }
         else { $t = "mixed-port: $($s.ProxyPort)`r`n" + $t }
@@ -2401,6 +2438,17 @@ function Build-ClashCoreConfig {
                     Write-Log '订阅里没有 rules: 段，自定义前置规则未写入' 'WARN'
                 }
             }
+        }
+
+        # 自检: 至少要有一处节点来源, 否则内核能起来但没有任何出口 ——
+        # 表现是"端口都在听、首轮测速 0", 排查成本极高(见 issue #5)。
+        # 两种合法结构都要放过: 内联 proxies: 列表, 或 proxy-providers: 引用。
+        $hasInline   = [regex]::IsMatch($t, '(?m)^proxies:[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]*-[ \t]*\S')
+        $hasProvider = [regex]::IsMatch($t, '(?m)^proxy-providers:[ \t]*\r?\n(?:[ \t]*\r?\n)*[ \t]+[^\s:#]+[ \t]*:')
+        if (-not $hasInline -and -not $hasProvider) {
+            Write-Log ("生成的内核配置没有任何节点来源(来源 {0}: {1} 行 -> 处理后 {2} 行)，已中止 —— 若放它启动, 内核会空跑到'首轮测速不达标'" -f `
+                (Split-Path $prof -Leaf), $srcLines, (([regex]::Matches($t, "\n")).Count + 1)) 'ERROR'
+            return $false
         }
 
         Write-FileAtomic $script:ClashCoreCfgFile $t

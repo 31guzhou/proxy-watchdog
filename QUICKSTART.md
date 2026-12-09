@@ -41,10 +41,15 @@ powershell -ExecutionPolicy Bypass -File .\watchdog.ps1 -Setup
   [OK] Clash Verge  内核: D:\app\Clash Verge\verge-mihomo.exe
                     前端: D:\app\Clash Verge\clash-verge.exe
   [OK] SakuraCat    内核: C:\Users\…\SakuraCat\SakuraCat\core.exe
+       Clash Verge 当前订阅: 奶云 MilkCloud
+       流量: 25.59 GB / 100.00 GB（已用 25.6%）
+       到期: 2027-08-25（还剩 259 天）
   端口 HTTP 中转    17890  空闲
   端口 SOCKS 中转   17891  空闲
   已写入本机覆盖配置: …\config.local.json
 ```
+
+那两行**订阅身份**值得看一眼再启动：Clash Verge 里同时留着多个订阅时，`current` 指的那个未必是你在用的。选错订阅 / 订阅快到期是最常见的"看起来全都正常但就是不通"。这里只打印订阅名、流量、到期，**不打印订阅链接**（链接里带 token）。
 
 然后双击 `启动看门狗.cmd`。首次启动会在 `logs\` 里写日志。
 
@@ -71,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File .\watchdog.ps1 -Setup
 
 **English**
 
-`-Setup` prints what it found and writes **`config.local.json`** — a machine-specific override file, already gitignored (output as in the block above).
+`-Setup` prints what it found and writes **`config.local.json`** — a machine-specific override file, already gitignored (output as in the block above). Those **subscription identity** lines are worth a glance before starting: when several subscriptions are kept in Clash Verge, the one `current` points at is not necessarily the one you pay for, and a wrong subscription or a nearly expired one is the most common "everything looks fine but nothing works" case. Only the name, traffic and expiry are printed — never the subscription URL, which carries the token.
 
 Then double-click `启动看门狗.cmd`. The first start writes a log under `logs\`.
 

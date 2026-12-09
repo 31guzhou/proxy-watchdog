@@ -1192,6 +1192,7 @@ Full case study: [PITFALLS.md](PITFALLS.md), D1.
 
 | 版本 / Version | 变更 / Changes |
 |---|---|
+| 2026-12-09 | 生成内核配置后**自检节点来源**（缺失直接报错中止，不让内核空跑到"测速不达标"）；测速失败带上失败类型（`FAIL\|HTTP403` / `FAIL\|TimeoutException` / `只下到 NB 就断了`）；单侧运行状态行不再输出空字段；`-Setup` 打印当前订阅名/流量/到期（不含订阅链接）；TROUBLESHOOTING 新增 3.7 首轮失败排查树。合并社区 PR #3 #4 与 issue #5 的四条建议 / config self-check for node sources, typed speed failures, no empty fields in single-side status lines, subscription identity in `-Setup`, a new first-run failure tree, plus PRs #3 #4 and four issue #5 suggestions |
 | 工具层 / tooling | 三个短脚本启动器（`恢复网络.cmd` / `停止看门狗.cmd` / `查流量.cmd`）优先用 `pwsh`——PowerShell 5.1 会把全角字符在控制台打印两遍，见 [PITFALLS](PITFALLS.md) I1 / the three short launchers prefer `pwsh`: PowerShell 5.1 draws full-width characters twice on the console, see PITFALLS I1 |
 | v3.10 | Sakura 整侧 502 真因修复（节点域名过期 → `sub_url` 刷新）、rule 模式、吞吐以探测为门槛、体检按侧；文档拆成 README / QUICKSTART / TROUBLESHOOTING / PITFALLS 并全部中英双语 / real fix for the Sakura side returning 502 (expired node domains → `sub_url` refresh), rule mode, the probe now gates the throughput sample, health tracked per side; docs split into README / QUICKSTART / TROUBLESHOOTING / PITFALLS, all bilingual |
 | v3.9 | Sakura 侧修复初诊（DNS 解析器）+ 通用化（`config.local.json` 叠加、自动探测、`-Setup`）/ first attempt on the Sakura side (DNS resolver) plus portability (`config.local.json` overlay, auto-detection, `-Setup`) |

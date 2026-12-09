@@ -274,6 +274,8 @@ To make it more "usable": lower `speed.min_kbs` in `config.json` (for example 10
    Select-String 'D:\all\1-vpn\state\clash_core.yaml' -Pattern '^proxies:|^proxy-groups:|^rules:'
    ```
    源订阅几百行而生成结果只有几十行、缺 `proxies:` → 配置生成出了问题（v3.10 之前 `tun:` 段正则开启 dotall 就会这样，现已修）。内核"看起来在跑、端口都在听"最容易骗人。
+    自 2026-12-09 起生成后会**自检节点来源**：一个都没有就直接报
+    `生成的内核配置没有任何节点来源(来源 x.yaml: N 行 -> 处理后 M 行)，已中止`，不会再让内核空跑到"测速不达标"。
 2. **看内核日志里流量到底走没走代理**：`logs\core_clash.out.log` 里搜 `match` 与 `using`；全是 `dial DIRECT` 就是没匹配到规则。
 3. **区分"节点连不上"和"节点慢"**：同一份日志里搜 `connect error` / `i/o timeout`。成片出现就是节点服务器地址失效（订阅过期、机场换域名），去 Clash Verge 里更新订阅。
 4. **本机有没有别的 VPN 在抢 DNS**（实测 2026-12-09 踩到）：
